@@ -236,6 +236,10 @@ fn main() {
         std::process::exit(2);
     }
     let r: Result<i32, String> = match a.first().map(String::as_str) {
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            Ok(0)
+        }
         Some("-V" | "--version") => {
             println!("scrubrun {}", env!("CARGO_PKG_VERSION"));
             Ok(0)

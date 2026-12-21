@@ -105,3 +105,9 @@ fn version_is_printed() {
     assert!(o.status.success());
     assert_eq!(String::from_utf8_lossy(&o.stdout), concat!("scrubrun ", env!("CARGO_PKG_VERSION"), "\n"));
 }
+
+#[test]
+fn help_is_not_an_error() {
+    let o = Command::new(env!("CARGO_BIN_EXE_scrubrun")).arg("--help").output().unwrap();
+    assert!(o.status.success() && !o.stdout.is_empty());
+}
