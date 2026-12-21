@@ -86,7 +86,7 @@ impl Vault {
             Err(e) => return Err(e.to_string()),
         };
         if data.len() < MAGIC.len() + 12 || &data[..MAGIC.len()] != MAGIC {
-            return Err("not an scrubrun file".into());
+            return Err("not a scrubrun file".into());
         }
         let c = ChaCha20Poly1305::new(Key::from_slice(&self.key));
         let n = &data[MAGIC.len()..MAGIC.len() + 12];

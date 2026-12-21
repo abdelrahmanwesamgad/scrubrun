@@ -51,9 +51,29 @@ $ scrubrun redteam          # 44 bypass attempts against scrubrun itself
 | `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code. Only stored secrets are redacted; it warns if none are stored |
 | `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (file is rewritten for the duration of the run, then restored) |
 | `scrubrun scan [--all] PATH...` | find secret-like values (known key prefixes, secret-named assignments, JWTs, high-entropy strings, and your vault values in any supported encoding). Prints file:line and kind, never the value. Exit 1 if anything is found. Weak guesses (random-looking text that is more likely a name, path or checksum) are only counted; `--all` lists them. Files over 50 MB, unreadable or binary are not checked, and it says so |
+| `scrubrun hook` | clean tool output inside Claude Code (below) |
 | `scrubrun redteam [--cmd WRAPPER]` | run the suite (below) |
 
 Key source: `SCRUBRUN_KEY` if set, else the OS keychain. Store: `$SCRUBRUN_DIR` or `~/.scrubrun/vault.bin` (ChaCha20-Poly1305, 0600). `SCRUBRUN_KEY` is removed from the child's environment, so the child cannot decrypt the vault from env.
+
+## Use it with Claude Code
+
+`scrubrun hook` cleans what tools print before Claude sees it: shell commands, file reads, searches, MCP tools. Add this to `~/.claude/settings.json` (or a project's `.claude/settings.json`), with the full path if `scrubrun` is not on your PATH:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }],
+    "PostToolUseFailure": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }]
+  }
+}
+```
+
+Only secrets you stored with `scrubrun add` are redacted. Your commands and permission rules are not changed. Checked in live sessions with Claude Code 2.1.353 (Bash and Read).
+
+- **Failed commands are not cleaned.** Claude Code does not let a hook change the output of a failed tool call, so Claude sees it. scrubrun then shows you a notice that names the secret, so you can replace it. For a command that may fail and print a secret, use `scrubrun run -- CMD`, which cleans both cases.
+- If the vault cannot be opened, the output is withheld, not passed through. If `scrubrun` itself is missing or crashes, Claude Code shows the original output.
+- Files you attach with `@file` and text you type do not go through tools, so they are not cleaned.
 
 ## What the scrubber matches
 
@@ -167,7 +187,7 @@ cargo test                # about 30 s
 
 - Keychain read/write (`init`, key lookup) is not covered by tests; tests use `SCRUBRUN_KEY`.
 - macOS and Linux only; Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
-- No integration recipes for Claude Code / Codex hooks, no transcript scrubbing of past sessions beyond `scan`.
+- No integration for Codex, no transcript scrubbing of past sessions beyond `scan`.
 - The scrubber is a naive multi-pattern search (about 40 patterns per secret); many secrets multiply that cost.
 - The suite has not been run against any competitor.
 

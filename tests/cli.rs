@@ -207,3 +207,30 @@ fn scan_reads_large_files_and_names_what_it_skipped() {
     let err = s(&o.stderr);
     assert!(err.contains("not checked, over 50 MB: ./huge.log") && err.contains("1 binary file(s) not checked"), "{err}");
 }
+
+#[test]
+fn claude_code_hook_cleans_output_and_never_fails_open() {
+    let d = setup();
+    let hook = |event: &str, field: &str, value: serde_json::Value| {
+        let i = serde_json::json!({"hook_event_name": event, "tool_name": "Bash", field: value}).to_string();
+        let o = av(d.path(), &["hook"], Some(&i));
+        assert!(o.status.success(), "{}", s(&o.stderr));
+        s(&o.stdout)
+    };
+    let hex: String = FAKE.bytes().map(|b| format!("{b:02x}")).collect();
+    let resp = serde_json::json!({"stdout": format!("k={FAKE}\nhex={hex}"), "stderr": "", "interrupted": false, "list": [{"n": 1.5, "t": FAKE}]});
+    let out: serde_json::Value = serde_json::from_str(&hook("PostToolUse", "tool_response", resp)).unwrap();
+    let want = serde_json::json!({"stdout": "k=[REDACTED:API_KEY]\nhex=[REDACTED:API_KEY]", "stderr": "", "interrupted": false, "list": [{"n": 1.5, "t": "[REDACTED:API_KEY]"}]});
+    assert_eq!(out["hookSpecificOutput"], serde_json::json!({"hookEventName": "PostToolUse", "updatedToolOutput": want}));
+    // nothing to clean, or another event: no answer
+    assert_eq!(hook("PostToolUse", "tool_response", serde_json::json!({"stdout": "ok"})), "");
+    assert_eq!(hook("PreToolUse", "tool_response", serde_json::json!({"stdout": FAKE})), "");
+    // a failed call cannot be cleaned: name the secret, never show it
+    let w = hook("PostToolUseFailure", "error", format!("Exit code 1\n{FAKE}").into());
+    assert!(w.contains("systemMessage") && w.contains("API_KEY") && !w.contains(FAKE), "{w}");
+    assert_eq!(hook("PostToolUseFailure", "error", "Exit code 1".into()), "");
+    // a vault that cannot be opened withholds the output
+    fs::write(d.path().join("vault.bin"), "broken").unwrap();
+    let w = hook("PostToolUse", "tool_response", serde_json::json!({"stdout": FAKE, "isImage": false}));
+    assert!(w.contains("withheld") && w.contains("\"isImage\":false") && !w.contains("AVRT"), "{w}");
+}

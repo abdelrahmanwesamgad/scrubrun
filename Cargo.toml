@@ -1,6 +1,6 @@
 [package]
 name = "scrubrun"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 description = "Run commands with injected secrets and an adversarial, re-encoding-aware output scrubber, plus a public red-team suite for any secret-scrubbing wrapper"
 license = "MIT"
@@ -9,6 +9,7 @@ repository = "https://github.com/abdelrahmanwesamgad/scrubrun"
 [dependencies]
 chacha20poly1305 = "0.10"
 sha2 = "0.10"
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"

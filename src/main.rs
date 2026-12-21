@@ -19,6 +19,7 @@ const USAGE: &str = "scrubrun: run commands with secrets injected and every outp
   scrubrun run [--only A,B] [--subst FILE]... -- CMD [ARGS]
                                          env injection, {{vault:NAME}} in args and --subst files, scrubbed stdout/stderr
   scrubrun scan [--all] PATH...       find secret-like values (exit 1 if any); values are never printed
+  scrubrun hook                       Claude Code hook: cleans tool output before the model sees it (setup in the README)
   scrubrun redteam [--cmd WRAPPER]    run the bypass suite against scrubrun, or against any wrapper command
 
 Key: SCRUBRUN_KEY env var, else the OS keychain. Store: $SCRUBRUN_DIR or ~/.scrubrun.";
@@ -222,7 +223,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     // a dropped argument is a mistake the user never hears about
     let max = match a.first().map_or("", String::as_str) {
-        "init" | "list" => 1,
+        "init" | "list" | "hook" => 1,
         "rm" => 2,
         "add" if a.len() > 2 && a[2] != "--from-env" => 2,
         "redteam" if a.len() > 1 && a[1] != "--cmd" => 1,
@@ -286,6 +287,15 @@ fn main() {
             Ok(0)
         })(),
         Some("run") => run(&a[1..]),
+        Some("hook") => (|| {
+            let mut input = String::new();
+            std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+            let secrets = open().and_then(|v| v.load()).map(|m| m.into_iter().collect());
+            if let Some(o) = scrubrun::hook::respond(&input, secrets)? {
+                println!("{o}");
+            }
+            Ok(0)
+        })(),
         Some("scan") => (|| {
             let all = a.iter().any(|x| x == "--all");
             let paths: Vec<&String> = a[1..].iter().filter(|x| *x != "--all").collect();
