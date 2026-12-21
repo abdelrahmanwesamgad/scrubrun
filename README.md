@@ -4,6 +4,14 @@ Run a command with secrets injected as env vars and its output scrubbed, where t
 
 Status: v0.1, tests run on macOS and Linux. The OS-keychain path is written but not tested (see "Not done").
 
+## Install
+
+```bash
+cargo install --locked --git https://github.com/abdelrahmanwesamgad/scrubrun
+```
+
+Needs [Rust](https://rustup.rs). Runs on macOS and Linux.
+
 ## 20-second demo
 
 ```console
@@ -144,7 +152,7 @@ KNOWN LIMITS, not stopped and not claimed:
 
 ```
 cargo build --release     # about 0.6 MB binary
-cargo test                # 6 unit + 10 integration tests, about 25 s
+cargo test                # about 30 s
 ```
 
 ## Not done
