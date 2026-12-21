@@ -1,7 +1,7 @@
 use scrubrun::{redteam, scan, scrub::Scrubber, vault};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
@@ -257,6 +257,9 @@ fn main() {
         Some("run") => run(&a[1..]),
         Some("scan") => (|| {
             if a.len() < 2 { return Err("usage: scrubrun scan PATH...".into()); }
+            if let Some(p) = a[1..].iter().find(|p| !Path::new(p).exists()) {
+                return Err(format!("no such path: {p}"));
+            }
             let secrets: Vec<(String, String)> = open().and_then(|v| v.load()).map(|m| m.into_iter().collect()).unwrap_or_default();
             let f = scan::scan(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
             for x in &f {

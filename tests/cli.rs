@@ -185,3 +185,11 @@ fn redteam_cmd_against_a_raw_only_scrubber_shows_it_fails_on_encodings() {
     assert_eq!(by("chunk-bytewise"), Verdict::Pass, "line-buffered awk sees the whole line");
     assert_eq!(by("char-per-line"), Verdict::Fail);
 }
+
+#[test]
+fn scan_of_a_missing_path_is_an_error_not_clean() {
+    let d = tempdir().unwrap();
+    let o = av(d.path(), &["scan", "typo"], None);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(s(&o.stderr).contains("no such path: typo"));
+}
