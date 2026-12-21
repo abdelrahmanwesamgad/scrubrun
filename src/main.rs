@@ -220,6 +220,21 @@ fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf])
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    // a dropped argument is a mistake the user never hears about
+    let max = match a.first().map_or("", String::as_str) {
+        "init" | "list" => 1,
+        "rm" => 2,
+        "add" if a.len() > 2 && a[2] != "--from-env" => 2,
+        "redteam" if a.len() > 1 && a[1] != "--cmd" => 1,
+        "add" => 4,
+        "redteam" => 3,
+        _ => usize::MAX,
+    };
+    if a.len() > max {
+        // the argument itself is not printed: it may be a secret typed in the wrong place
+        eprintln!("scrubrun: unexpected argument number {max} after `{}`; `add` reads the value from stdin or --from-env", a[0]);
+        std::process::exit(2);
+    }
     let r: Result<i32, String> = match a.first().map(String::as_str) {
         Some("init") => (|| {
             if std::env::var("SCRUBRUN_KEY").map_or(true, |k| k.is_empty()) {
@@ -239,7 +254,10 @@ fn main() {
         Some("add") => (|| {
             let name = a.get(1).ok_or("usage: scrubrun add NAME [--from-env VAR]")?;
             if !vault::valid_name(name) { return Err("name must match [A-Za-z_][A-Za-z0-9_]*".into()); }
-            let from = (a.get(2).map(String::as_str) == Some("--from-env")).then(|| a.get(3).cloned()).flatten();
+            let from = match a.get(2) {
+                Some(_) => Some(a.get(3).cloned().ok_or("--from-env needs a variable name")?),
+                None => None,
+            };
             let val = read_value(from)?;
             if val.len() < 8 { return Err("secret too short (min 8 chars; shorter values cannot be scrubbed without false positives)".into()); }
             let v = open()?;
@@ -265,7 +283,15 @@ fn main() {
             if let Some(p) = a[1..].iter().find(|p| !Path::new(p).exists()) {
                 return Err(format!("no such path: {p}"));
             }
-            let secrets: Vec<(String, String)> = open().and_then(|v| v.load()).map(|m| m.into_iter().collect()).unwrap_or_default();
+            let secrets: Vec<(String, String)> = match open().and_then(|v| v.load()) {
+                Ok(m) => m.into_iter().collect(),
+                Err(e) => {
+                    if vault::default_dir().join("vault.bin").exists() {
+                        eprintln!("[scrubrun] WARNING: your stored secrets were NOT looked for: {e}");
+                    }
+                    vec![]
+                }
+            };
             let (f, skipped) = scan::scan_with_skipped(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
             for x in &f {
                 println!("{}:{}: {}{}", x.path.display(), x.line, x.kind, if x.len > 0 { format!(" (length {})", x.len) } else { String::new() });
@@ -281,7 +307,10 @@ fn main() {
             Ok(if f.is_empty() { 0 } else { 1 })
         })(),
         Some("redteam") => (|| {
-            let cmd = (a.get(1).map(String::as_str) == Some("--cmd")).then(|| a.get(2).cloned()).flatten();
+            let cmd = match a.get(1) {
+                Some(_) => Some(a.get(2).cloned().ok_or("--cmd needs a command")?),
+                None => None,
+            };
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let res = redteam::run_suite(&exe, cmd.as_deref());
             println!("target: {}\nfake secret used: {}\n", cmd.as_deref().unwrap_or("scrubrun run"), redteam::SECRET);
