@@ -198,13 +198,11 @@ impl Scrubber {
         let mut hold = self.pending.len();
         for mode in [Mode::Ansi, Mode::Lenient] {
             let sq = squash(&self.pending, fin, mode);
-            let mut last_end = 0;
             for i in 0..sq.f.len() {
                 for &j in &self.first[sq.f[i] as usize] {
                     let (p, idx) = &self.pats[j];
                     if sq.f[i..].starts_with(p) {
                         ranges.push((sq.map[i], sq.map[i + p.len() - 1] + 1, *idx));
-                        last_end = last_end.max(i + p.len());
                     }
                 }
             }
@@ -213,7 +211,8 @@ impl Scrubber {
                     hold = hold.min(x);
                 }
                 let flen = sq.f.len();
-                for p in flen.saturating_sub(self.maxlen).max(last_end)..flen {
+                // also look inside finished matches: a secret can be part of a longer one still arriving
+                for p in flen.saturating_sub(self.maxlen)..flen {
                     let t = &sq.f[p..];
                     let c = t[0] as usize;
                     if self.first[c].iter().any(|&j| self.pats[j].0.len() > t.len() && self.pats[j].0.starts_with(t)) {
