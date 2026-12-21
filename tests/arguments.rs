@@ -42,6 +42,30 @@ fn wrong_arguments_are_errors_and_never_echo_a_secret() {
 fn scan_finds_keys_glued_to_a_name_or_url() {
     let t = "ghp_fakefakefakefakefakefakefakefake1234";
     for l in [format!("X={t}"), format!("curl https://x.invalid/?a={t}"), format!("git clone https://{t}@github.invalid/a/b"), "u=eyJfake.eyJfake0123456789abcdef.fakefake".into()] {
-        assert!(scrubrun::scan::scan_line(&l).iter().any(|(k, _)| k == "github token" || k == "jwt"), "{l}");
+        assert!(scrubrun::scan::scan_line(&l).iter().any(|(k, _, _)| k == "github token" || k == "jwt"), "{l}");
     }
+}
+
+#[test]
+fn scan_hides_names_paths_and_checksums_but_says_so() {
+    use scrubrun::scan::scan_line;
+    let strong = |l: &str| scan_line(l).iter().any(|(_, _, weak)| !weak);
+    for l in [
+        "access_token=self.access_token_2,", "keywords = \"a1-b2-c3-d4-e5\"", "tokenizer: \"bert-base-v2-1234\"",
+        "  \"integrity\": \"sha512-fakeA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0fake==\"",
+        "example.invalid/mod v1.2.3 h1:fakeA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8=",
+        "com.example.app.WidgetControllerFactoryImpl2.createInstance3From", "path/to/Some1/Deep2/Folder3/WithManyParts4/File5.java",
+    ] {
+        assert!(!strong(l), "{l}");
+    }
+    for l in ["API_KEY=fake1234fake5678", "\"dbPassword\": \"fake-pass-99-word\"", "saw aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY in log", "k=aB3/E5fG7hJ9kL+mN3pQ5rS7tU9vW1xYaB3dE5fG"] {
+        assert!(strong(l), "{l}");
+    }
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("f"), "access_token=self.access_token_2,\n").unwrap();
+    let run = |a: &[&str]| Command::new(env!("CARGO_BIN_EXE_scrubrun")).args(a).current_dir(d.path()).env("SCRUBRUN_DIR", d.path().join("v")).env("SCRUBRUN_KEY", "k").output().unwrap();
+    let o = run(&["scan", "f"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("1 weak guess(es) not shown"));
+    assert_eq!(run(&["scan", "--all", "f"]).status.code(), Some(1));
 }

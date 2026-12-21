@@ -18,7 +18,7 @@ const USAGE: &str = "scrubrun: run commands with secrets injected and every outp
   scrubrun rm NAME
   scrubrun run [--only A,B] [--subst FILE]... -- CMD [ARGS]
                                          env injection, {{vault:NAME}} in args and --subst files, scrubbed stdout/stderr
-  scrubrun scan PATH...               find secret-like values (exit 1 if any); values are never printed
+  scrubrun scan [--all] PATH...       find secret-like values (exit 1 if any); values are never printed
   scrubrun redteam [--cmd WRAPPER]    run the bypass suite against scrubrun, or against any wrapper command
 
 Key: SCRUBRUN_KEY env var, else the OS keychain. Store: $SCRUBRUN_DIR or ~/.scrubrun.";
@@ -279,8 +279,10 @@ fn main() {
         })(),
         Some("run") => run(&a[1..]),
         Some("scan") => (|| {
-            if a.len() < 2 { return Err("usage: scrubrun scan PATH...".into()); }
-            if let Some(p) = a[1..].iter().find(|p| !Path::new(p).exists()) {
+            let all = a.iter().any(|x| x == "--all");
+            let paths: Vec<&String> = a[1..].iter().filter(|x| *x != "--all").collect();
+            if paths.is_empty() { return Err("usage: scrubrun scan [--all] PATH...".into()); }
+            if let Some(p) = paths.iter().find(|p| !Path::new(p).exists()) {
                 return Err(format!("no such path: {p}"));
             }
             let secrets: Vec<(String, String)> = match open().and_then(|v| v.load()) {
@@ -292,11 +294,16 @@ fn main() {
                     vec![]
                 }
             };
-            let (f, skipped) = scan::scan_with_skipped(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
+            let (mut f, skipped) = scan::scan_with_skipped(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
+            let total = f.len();
+            f.retain(|x| all || !x.weak);
             for x in &f {
                 println!("{}:{}: {}{}", x.path.display(), x.line, x.kind, if x.len > 0 { format!(" (length {})", x.len) } else { String::new() });
             }
             println!("{} finding(s)", f.len());
+            if f.len() < total {
+                eprintln!("[scrubrun] {} weak guess(es) not shown; list them with --all", total - f.len());
+            }
             let (binary, other): (Vec<_>, Vec<_>) = skipped.iter().partition(|(_, why)| *why == "binary");
             for (p, why) in other {
                 eprintln!("[scrubrun] WARNING: not checked, {why}: {}", p.display());

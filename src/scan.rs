@@ -7,6 +7,8 @@ pub struct Finding {
     pub line: usize,
     pub kind: String,
     pub len: usize,
+    /// A guess that is usually wrong in source code (ids, hashes, paths); hidden unless `--all`.
+    pub weak: bool,
 }
 
 const PREFIXES: &[(&str, usize, &str)] = &[
@@ -36,19 +38,50 @@ fn is_tok(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_-+/=.".contains(c)
 }
 
-/// Classify one line; returns (kind, value length) per finding.
-pub fn scan_line(line: &str) -> Vec<(String, usize)> {
+/// Letters and digits mixed the way generated keys are. Names, paths and hex hashes are not.
+fn looks_generated(s: &str) -> bool {
+    let s = s.trim_end_matches('=');
+    let s = s.rsplit_once('=').map_or(s, |(_, v)| v); // `NAME=value`
+    let run: Vec<u8> = s.bytes().filter(u8::is_ascii_alphanumeric).collect();
+    // base64 has a `+` or `/` about every 32 characters, paths and snake_case far more
+    if run.len() < 20 || (s.len() - run.len()) * 10 > s.len() {
+        return false;
+    }
+    let n = |f: fn(&u8) -> bool| run.iter().filter(|b| f(b)).count();
+    // random text changes between a, A and 9 about 6 times in 10 steps, CamelCase names about 2 to 3 times
+    let class = |b: &u8| (b.is_ascii_digit(), b.is_ascii_uppercase());
+    let changes = run.windows(2).filter(|w| class(&w[0]) != class(&w[1])).count();
+    changes * 10 >= (run.len() - 1) * 4 && n(u8::is_ascii_digit) >= 2 && n(u8::is_ascii_uppercase) >= 3 && n(u8::is_ascii_lowercase) >= 3
+}
+
+/// Checksums in lock files are public by design.
+fn is_checksum(s: &str) -> bool {
+    ["sha1-", "sha256-", "sha384-", "sha512-"].iter().any(|p| s.starts_with(p))
+}
+
+/// Does the name itself end in key/token/secret/password (`API_KEY`, `"dbPassword"`), not just contain it (`keywords`)?
+fn secret_name(k: &str) -> bool {
+    let k = k.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()).to_ascii_uppercase();
+    ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD"].iter().any(|w| k.ends_with(w))
+}
+
+/// Classify one line; returns (kind, value length, weak) per finding.
+pub fn scan_line(line: &str) -> Vec<(String, usize, bool)> {
     let mut out = vec![];
     if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
-        out.push(("private key block".to_string(), 0));
+        out.push(("private key block".to_string(), 0, false));
     }
     if let Some((k, v)) = line.split_once(['=', ':']) {
         let ku = k.to_ascii_uppercase();
         if ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD"].iter().any(|w| ku.contains(w)) {
+            let quoted = v.trim_start().starts_with(['"', '\'', '`']);
             let v = v.trim().trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';');
             let placeholder = v.starts_with("${") || v.starts_with("{{") || v.starts_with('<') || v.starts_with("$(") || v.contains("REDACTED");
             if v.len() >= 12 && !placeholder && !v.contains(' ') {
-                out.push(("secret-named assignment".to_string(), v.len()));
+                let value = v.chars().all(is_tok) && v.bytes().any(|b| b.is_ascii_digit()) && entropy(v) >= 3.3
+                    // `token=user.token_2`: a variable, not a value
+                    && (quoted || !v.contains(['.', '_']) || v.bytes().any(|b| b.is_ascii_uppercase()));
+                out.push(("secret-named assignment".to_string(), v.len(), !(secret_name(k) && value)));
             }
         }
     }
@@ -56,16 +89,16 @@ pub fn scan_line(line: &str) -> Vec<(String, usize)> {
         // `NAME=sk-...` and `https://ghp_...@host` are one token
         let parts = || tok.split(['=', '/']);
         if let Some((_, _, k)) = PREFIXES.iter().find(|(p, n, _)| parts().any(|t| t.starts_with(p) && t.len() >= *n)) {
-            out.push((k.to_string(), tok.len()));
+            out.push((k.to_string(), tok.len(), false));
         } else if parts().any(|t| t.starts_with("eyJ") && t.matches('.').count() == 2 && t.len() >= 30) {
-            out.push(("jwt".to_string(), tok.len()));
+            out.push(("jwt".to_string(), tok.len(), false));
         } else if tok.len() >= 32
             && tok.chars().any(|c| c.is_ascii_digit())
             && tok.chars().any(|c| c.is_ascii_alphabetic())
             && !tok.contains("..")
             && entropy(tok) >= 4.2
         {
-            out.push(("high-entropy string".to_string(), tok.len()));
+            out.push(("high-entropy string".to_string(), tok.len(), tok.len() > 200 || is_checksum(tok) || line.contains(" h1:") || !looks_generated(tok)));
         }
     }
     out
@@ -117,8 +150,8 @@ pub fn scan_with_skipped(paths: &[PathBuf], vault_secrets: &[(String, String)]) 
         }
         let text = String::from_utf8_lossy(&data);
         for (i, line) in text.lines().enumerate() {
-            for (kind, len) in scan_line(line) {
-                res.push(Finding { path: f.clone(), line: i + 1, kind, len });
+            for (kind, len, weak) in scan_line(line) {
+                res.push(Finding { path: f.clone(), line: i + 1, kind, len, weak });
             }
         }
         // exact vault values and their encodings, per line (a value split across lines is also found in the whole-file pass below)
@@ -130,7 +163,7 @@ pub fn scan_with_skipped(paths: &[PathBuf], vault_secrets: &[(String, String)]) 
                 s.feed(line.as_bytes());
                 s.finish();
                 if s.hits > before {
-                    res.push(Finding { path: f.clone(), line: i + 1, kind: "vault secret (or an encoding of it)".into(), len: 0 });
+                    res.push(Finding { path: f.clone(), line: i + 1, kind: "vault secret (or an encoding of it)".into(), len: 0, weak: false });
                 }
             }
             let mut s = Scrubber::new(vault_secrets);
@@ -138,7 +171,7 @@ pub fn scan_with_skipped(paths: &[PathBuf], vault_secrets: &[(String, String)]) 
             s.finish();
             let per_line = res.iter().filter(|r| r.path == f && r.kind.starts_with("vault secret")).count();
             if s.hits > per_line {
-                res.push(Finding { path: f.clone(), line: 0, kind: "vault secret split across lines".into(), len: 0 });
+                res.push(Finding { path: f.clone(), line: 0, kind: "vault secret split across lines".into(), len: 0, weak: false });
             }
         }
     }
