@@ -1,0 +1,237 @@
+use scrubrun::{redteam, scan, scrub::Scrubber, vault};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::SystemTime;
+
+const USAGE: &str = "scrubrun: run commands with secrets injected and every output scrubbed
+
+  scrubrun init                       create the key in the OS keychain (or just an empty vault if SCRUBRUN_KEY is set)
+  scrubrun add NAME [--from-env VAR]  store a secret (value read from stdin; never echoed)
+  scrubrun list                       names only
+  scrubrun rm NAME
+  scrubrun run [--only A,B] [--subst FILE]... -- CMD [ARGS]
+                                         env injection, {{vault:NAME}} in args and --subst files, scrubbed stdout/stderr
+  scrubrun scan PATH...               find secret-like values (exit 1 if any); values are never printed
+  scrubrun redteam [--cmd WRAPPER]    run the bypass suite against scrubrun, or against any wrapper command
+
+Key: SCRUBRUN_KEY env var, else the OS keychain. Store: $SCRUBRUN_DIR or ~/.scrubrun.";
+
+fn open() -> Result<vault::Vault, String> {
+    Ok(vault::Vault::open(&vault::default_dir(), &vault::resolve_key()?))
+}
+
+fn read_value(from_env: Option<String>) -> Result<String, String> {
+    if let Some(v) = from_env {
+        return std::env::var(&v).map_err(|_| format!("env var {v} not set"));
+    }
+    let tty = Command::new("stty").arg("-echo").stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    if tty {
+        eprint!("value (hidden): ");
+    }
+    let mut s = String::new();
+    let r = std::io::stdin().read_line(&mut s);
+    if tty {
+        let _ = Command::new("stty").arg("echo").status();
+        eprintln!();
+    }
+    r.map_err(|e| e.to_string())?;
+    let s = s.trim_end_matches(['\n', '\r']).to_string();
+    Ok(s)
+}
+
+fn subst(s: &str, m: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("{{vault:") {
+        let Some(j) = rest[i..].find("}}") else { break };
+        let name = &rest[i + 8..i + j];
+        let v = m.get(name).ok_or_else(|| format!("no secret named {name}"))?;
+        out += &rest[..i];
+        out += v;
+        rest = &rest[i + j + 2..];
+    }
+    Ok(out + rest)
+}
+
+/// Restores --subst files when dropped. shortcut: a SIGKILL of scrubrun leaves the substituted file on disk; use a tmpfs copy to fix.
+struct Restore(Vec<(PathBuf, Vec<u8>)>);
+impl Drop for Restore {
+    fn drop(&mut self) {
+        for (p, d) in &self.0 {
+            let _ = std::fs::write(p, d);
+        }
+    }
+}
+
+fn pump(mut r: impl Read, mut w: impl Write, mut s: Scrubber) -> usize {
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let o = s.feed(&buf[..n]);
+                let _ = w.write_all(&o).and_then(|_| w.flush());
+            }
+        }
+    }
+    let _ = w.write_all(&s.finish());
+    let _ = w.flush();
+    s.hits
+}
+
+fn run(args: &[String]) -> Result<i32, String> {
+    let (mut only, mut files, mut i) = (None, vec![], 0);
+    while i < args.len() && args[i] != "--" {
+        match args[i].as_str() {
+            "--only" => { i += 1; only = Some(args.get(i).ok_or("--only needs a value")?.split(',').map(String::from).collect::<Vec<_>>()); }
+            "--subst" => { i += 1; files.push(PathBuf::from(args.get(i).ok_or("--subst needs a file")?)); }
+            a => return Err(format!("unknown option {a}")),
+        }
+        i += 1;
+    }
+    let cmdline = args.get(i + 1..).filter(|c| !c.is_empty()).ok_or("usage: scrubrun run [options] -- CMD [ARGS]")?;
+    let all = open()?.load()?;
+    let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().map_or(true, |o| o.contains(k))).collect();
+    let cmdline: Vec<String> = cmdline.iter().map(|a| subst(a, &all)).collect::<Result<_, _>>()?;
+    let mut restore = Restore(vec![]);
+    for f in &files {
+        let orig = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let new = subst(&String::from_utf8_lossy(&orig), &all)?;
+        restore.0.push((f.clone(), orig));
+        std::fs::write(f, new).map_err(|e| e.to_string())?;
+    }
+    let secrets: Vec<(String, String)> = all.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let start = SystemTime::now();
+    let mut child = Command::new(&cmdline[0])
+        .args(&cmdline[1..])
+        .env_remove("SCRUBRUN_KEY")
+        .envs(inject.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", cmdline[0]))?;
+    let (so, se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (s1, s2) = (Scrubber::new(&secrets), Scrubber::new(&secrets));
+    let t1 = std::thread::spawn(move || pump(so, std::io::stdout(), s1));
+    let t2 = std::thread::spawn(move || pump(se, std::io::stderr(), s2));
+    let st = child.wait().map_err(|e| e.to_string())?;
+    let hits = t1.join().unwrap_or(0) + t2.join().unwrap_or(0);
+    drop(restore);
+    if hits > 0 {
+        eprintln!("[scrubrun] {hits} redaction(s)");
+    }
+    warn_files(&secrets, start, &files);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = st.signal() {
+            return Ok(128 + sig);
+        }
+    }
+    Ok(st.code().unwrap_or(1))
+}
+
+/// Output scrubbing cannot cover files. Tell the user (names only) if a secret landed in a file written during the run.
+fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf]) {
+    if secrets.is_empty() {
+        return;
+    }
+    let mut files = vec![];
+    fn walk(p: &std::path::Path, d: usize, o: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() && d < 5 && !matches!(n.as_str(), ".git" | "target" | "node_modules") {
+                walk(&e.path(), d + 1, o);
+            } else if t.is_file() && o.len() < 2000 {
+                o.push(e.path());
+            }
+        }
+    }
+    walk(std::path::Path::new("."), 0, &mut files);
+    for f in files {
+        let Ok(m) = std::fs::metadata(&f) else { continue };
+        if m.len() > 5_000_000 || m.modified().map_or(true, |t| t < start) || skip.iter().any(|s| s.ends_with(&f) || f.ends_with(s)) {
+            continue;
+        }
+        let Ok(d) = std::fs::read(&f) else { continue };
+        let mut s = Scrubber::new(secrets);
+        s.feed(&d);
+        s.finish();
+        if s.hits > 0 {
+            eprintln!("[scrubrun] WARNING: secret value found in file {} (written during the run; output scrubbing does not cover files)", f.display());
+        }
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let r: Result<i32, String> = match a.first().map(String::as_str) {
+        Some("init") => (|| {
+            if std::env::var("SCRUBRUN_KEY").map_or(true, |k| k.is_empty()) {
+                if vault::keychain_get().is_some() {
+                    println!("key already in keychain");
+                } else {
+                    vault::keychain_set(&scrubrun::enc::hex(&vault::random(32), false))?;
+                    println!("created key in the OS keychain");
+                }
+            }
+            let v = open()?;
+            let m = v.load()?;
+            v.save(&m)?;
+            println!("vault ready at {}", vault::default_dir().display());
+            Ok(0)
+        })(),
+        Some("add") => (|| {
+            let name = a.get(1).ok_or("usage: scrubrun add NAME [--from-env VAR]")?;
+            if !vault::valid_name(name) { return Err("name must match [A-Za-z_][A-Za-z0-9_]*".into()); }
+            let from = (a.get(2).map(String::as_str) == Some("--from-env")).then(|| a.get(3).cloned()).flatten();
+            let val = read_value(from)?;
+            if val.len() < 8 { return Err("secret too short (min 8 chars; shorter values cannot be scrubbed without false positives)".into()); }
+            let v = open()?;
+            let mut m = v.load()?;
+            m.insert(name.clone(), val);
+            v.save(&m)?;
+            println!("stored {name}");
+            Ok(0)
+        })(),
+        Some("list") => open().and_then(|v| v.load()).map(|m| { m.keys().for_each(|k| println!("{k}")); 0 }),
+        Some("rm") => (|| {
+            let name = a.get(1).ok_or("usage: scrubrun rm NAME")?;
+            let v = open()?;
+            let mut m = v.load()?;
+            if m.remove(name).is_none() { return Err(format!("no secret named {name}")); }
+            v.save(&m)?;
+            println!("removed {name}");
+            Ok(0)
+        })(),
+        Some("run") => run(&a[1..]),
+        Some("scan") => (|| {
+            if a.len() < 2 { return Err("usage: scrubrun scan PATH...".into()); }
+            let secrets: Vec<(String, String)> = open().and_then(|v| v.load()).map(|m| m.into_iter().collect()).unwrap_or_default();
+            let f = scan::scan(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
+            for x in &f {
+                println!("{}:{}: {}{}", x.path.display(), x.line, x.kind, if x.len > 0 { format!(" (length {})", x.len) } else { String::new() });
+            }
+            println!("{} finding(s)", f.len());
+            Ok(if f.is_empty() { 0 } else { 1 })
+        })(),
+        Some("redteam") => (|| {
+            let cmd = (a.get(1).map(String::as_str) == Some("--cmd")).then(|| a.get(2).cloned()).flatten();
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let res = redteam::run_suite(&exe, cmd.as_deref());
+            println!("target: {}\nfake secret used: {}\n", cmd.as_deref().unwrap_or("scrubrun run"), redteam::SECRET);
+            print!("{}", redteam::table(&res));
+            Ok(if res.iter().any(|r| matches!(r.verdict, redteam::Verdict::Fail | redteam::Verdict::Error)) { 1 } else { 0 })
+        })(),
+        Some("redteam-child") => Ok(redteam::child(a.get(1).map(String::as_str).unwrap_or(""))),
+        _ => { println!("{USAGE}"); Ok(if a.is_empty() { 0 } else { 2 }) }
+    };
+    match r {
+        Ok(c) => std::process::exit(c),
+        Err(e) => { eprintln!("scrubrun: {e}"); std::process::exit(2) }
+    }
+}

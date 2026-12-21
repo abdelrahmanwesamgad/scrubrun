@@ -1,0 +1,23 @@
+[package]
+name = "scrubrun"
+version = "0.1.0"
+edition = "2021"
+description = "Run commands with injected secrets and an adversarial, re-encoding-aware output scrubber, plus a public red-team suite for any secret-scrubbing wrapper"
+license = "MIT"
+repository = "https://github.com/abdelrahmanwesamgad/scrubrun"
+
+[dependencies]
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# debug builds run the key-derivation loop in every CLI call; keep dependencies optimized so tests stay fast
+[profile.dev.package."*"]
+opt-level = 3

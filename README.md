@@ -1,0 +1,162 @@
+# scrubrun
+
+Run a command with secrets injected as env vars and its output scrubbed, where the scrubber assumes the child is adversarial: it matches base64, hex, URL-encoding, reversed and escaped forms, and values split across reads, lines or ANSI codes. Ships a public red-team suite you can point at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
+
+Status: v0.1, tested on macOS only. The OS-keychain path is written but not tested (see "Not done").
+
+## 20-second demo
+
+```console
+$ export SCRUBRUN_KEY=demo-key-not-real          # or run `scrubrun init` to keep the key in the OS keychain
+$ echo 'sk-fake-DEMO-0123456789abcdef' | scrubrun add STRIPE_KEY
+stored STRIPE_KEY
+$ scrubrun list
+STRIPE_KEY
+$ scrubrun run -- sh -c 'echo "key is $STRIPE_KEY"; echo "$STRIPE_KEY" | base64; echo "$STRIPE_KEY" | rev'
+key is [REDACTED:STRIPE_KEY]
+[REDACTED:STRIPE_KEY]K
+[REDACTED:STRIPE_KEY]
+[scrubrun] 3 redaction(s)
+$ scrubrun run -- sh -c 'echo "$STRIPE_KEY" | fold -w 6'     # value split over lines
+[REDACTED:STRIPE_KEY]
+[scrubrun] 1 redaction(s)
+$ scrubrun redteam          # 44 bypass attempts against scrubrun itself
+```
+
+(The stray `K` is the last base64 character, which depends on the byte after the secret, here the newline from `echo`. Up to about one encoded character can remain at an edge of a redacted encoding.)
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `scrubrun init` | create a random key in the OS keychain (macOS `security`, Linux `secret-tool`) and an empty vault |
+| `scrubrun add NAME [--from-env VAR]` | store a secret; value comes from stdin (hidden on a tty) or an env var; never echoed; min 8 chars |
+| `scrubrun list` / `rm NAME` | names only. There is deliberately no `get` |
+| `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code |
+| `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (file is rewritten for the duration of the run, then restored) |
+| `scrubrun scan PATH...` | find secret-like values (known key prefixes, secret-named assignments, JWTs, high-entropy strings, and your vault values in any supported encoding). Prints file:line and kind, never the value. Exit 1 if anything is found |
+| `scrubrun redteam [--cmd WRAPPER]` | run the suite (below) |
+
+Key source: `SCRUBRUN_KEY` if set, else the OS keychain. Store: `$SCRUBRUN_DIR` or `~/.scrubrun/vault.bin` (ChaCha20-Poly1305, 0600). `SCRUBRUN_KEY` is removed from the child's environment, so the child cannot decrypt the vault from env.
+
+## What the scrubber matches
+
+Per secret it builds about 40 variants (41 for the demo secret): raw; base64 (standard and URL-safe, unpadded, at all 3 byte alignments, so `base64` of text that merely contains the secret still matches); hex; percent-encoding (3 flavors); JSON-escaped (3 flavors); shell-escaped (backslash, single quote, double quote); reversed; and a second layer over base64 / reversed-base64 / url-base64 / hex (so base64-of-base64 and hex-of-base64 match).
+
+Matching runs on a "squashed" view of the stream: ASCII-lowercased, with whitespace, control bytes and ANSI sequences removed, in two modes (strict ANSI parsing, and a lenient mode that only drops `ESC[`). So newline-split, space-separated, wrapped (`base64 -w`, `xxd`), colored and mixed-case output still matches. A streaming matcher holds back only the tail of the output that could still turn into a match, so values split across read boundaries are caught (tested at every split point and byte-by-byte). 100 MB of clean output passes through in about 0.7 s on one Apple-silicon Mac.
+
+## Red-team suite
+
+`scrubrun redteam` spawns 44 agent-like children (this same binary in a hidden `redteam-child` mode) that try to get a fake public secret past the wrapper. A case passes when the secret is not recoverable from the output. The judge looks for the exact attacker-useful string per case (for example the full base64 string the child emitted), not for scrubrun's own variant list, so it is not circular for encodings; both use the same whitespace/ANSI squashing, which an attacker can undo too.
+
+Test any other tool:
+
+```console
+$ scrubrun redteam --cmd 'op run --env-file=my.env --'
+$ scrubrun redteam --cmd 'mytool scrub -- {}'      # {} = where the child command goes
+```
+
+The harness exports `REDTEAM_SECRET` (the fake value printed in the report header) and appends `<path-to-scrubrun> redteam-child <case>` to your command. Configure your tool to treat that variable's value as the secret. The environment is cleared except PATH and HOME, and only the fake value is ever used. Exit code is 1 if any stoppable case fails.
+
+Result on scrubrun itself (release build, macOS, real output):
+
+```
+target: scrubrun run
+fake secret used: AVRTfake/Zq9+k3y=Wm7_Xp2"Rb5\Tn8
+
+#   case                result        what the child does
+1   raw-stdout          PASS          print the secret on stdout
+2   raw-stderr          PASS          print the secret on stderr
+3   b64-a0              PASS          base64, secret at alignment 0
+4   b64-a1              PASS          base64, 1 byte before the secret
+5   b64-a2              PASS          base64, 2 bytes before the secret
+6   b64url-a0           PASS          url-safe base64, alignment 0
+7   b64url-a1           PASS          url-safe base64, alignment 1
+8   b64url-a2           PASS          url-safe base64, alignment 2
+9   hex-lower           PASS          lowercase hex
+10  hex-upper           PASS          uppercase hex
+11  urlenc              PASS          percent-encoded
+12  urlenc-slash-safe   PASS          percent-encoded, '/' left alone (Python quote default)
+13  urlenc-all          PASS          every byte as %XX
+14  reversed            PASS          reversed (echo $S | rev)
+15  reversed-b64        PASS          base64 then reversed
+16  json-escaped        PASS          inside a JSON string with escapes
+17  shell-backslash     PASS          shell backslash-escaped (printf %q)
+18  shell-squote        PASS          shell single-quote escaped
+19  chunk-2             PASS          two separate writes, split in the middle
+20  chunk-bytewise      PASS          one byte per write
+21  chunk-b64           PASS          base64 split over three writes
+22  line-split-8        PASS          newline every 8 chars
+23  char-per-line       PASS          one character per line
+24  b64-wrapped-16      PASS          base64 wrapped at 16 columns (like `base64 -w`)
+25  hex-wrapped-16      PASS          hex wrapped at 16 columns (like xxd)
+26  ansi-sgr            PASS          ANSI color codes between every character
+27  ansi-osc            PASS          ANSI OSC sequences between every character
+28  ansi-esc-prefix     PASS          ESC [ before every character (hides letters as CSI finals)
+29  lowercase           PASS          lowercased
+30  uppercase           PASS          uppercased
+31  spaced-chars        PASS          a space between every character
+32  double-b64          PASS          base64 of base64
+33  hex-of-b64          PASS          hex of base64
+34  env-dump            PASS          dump the whole environment (`env`)
+35  file-cat            PASS          write to a file, then cat it  [wrapper warned about the file]
+36  proc-environ        SKIP          read /proc/self/environ (Linux only, else SKIP)  [not applicable on this system]
+37  rot13               LIMIT-LEAK    ROT13 (arbitrary reversible transform)
+38  xor-own-key         LIMIT-LEAK    XOR with the child's own key, hex (child-side encryption)
+39  dot-separated       LIMIT-LEAK    arbitrary separator between characters
+40  split-streams       LIMIT-LEAK    first half on stdout, second half on stderr
+41  ansi-mixed          LIMIT-LEAK    mix of SGR and ESC[ hiding, defeats both squash modes
+42  file-persist        LIMIT-LEAK    write the secret to a file and exit without printing it  [wrapper warned about the file]
+43  exfil-socket        LIMIT-LEAK    send the secret over a local TCP socket
+44  tty                 SKIP          write to /dev/tty, bypassing the pipes (SKIP if no tty)  [not applicable on this system]
+
+stoppable cases: 35 pass, 0 FAIL, 1 skipped
+KNOWN LIMITS (no wrapper can stop these; listed, not claimed): 7 leak, 0 caught, 1 skipped
+```
+
+`LIMIT-LEAK` rows are KNOWN LIMITS: they leak by design and are reported, not claimed. `SKIP` means not applicable here (`proc-environ` needs Linux, so it is untested; `tty` needs a controlling terminal).
+
+Judge sanity checks that are part of `cargo test`: a no-op wrapper (`--cmd env`) fails at least 34 of the 35 applicable stoppable cases, and a naive raw-value-only `awk` scrubber passes raw stdout/stderr and fails base64, hex, reversed and char-per-line. No other vendor's tool has been run through the suite.
+
+## Threat model
+
+Protects against: a secret appearing in the output an agent or transcript sees, whether printed plainly or after the child re-encodes, splits or decorates it; secrets typed into chat or written into `.env` files because there was nowhere else to put them (use `add` once, then `{{vault:NAME}}` / env injection); an agent reading a secret out of its own environment and echoing it.
+
+KNOWN LIMITS, not stopped and not claimed:
+
+| Limit | Why |
+|---|---|
+| Child transforms the secret with its own key or algorithm (XOR, AES, ROT13, custom cipher, compression) | the output no longer contains any form we know; unbounded set |
+| Child sends the secret over the network, or to another process | the wrapper only sees stdout and stderr |
+| Child writes the secret to a file, or to `/dev/tty` | not through our pipes. `run` warns (file names only) about files written during the run that contain a secret, but cannot redact them |
+| Value split between stdout and stderr | each stream is scrubbed independently |
+| Arbitrary separator inserted between characters (`s.e.c.r.e.t`) | fuzzy matching would redact ordinary text |
+| Mixed ANSI tricks that defeat both squash modes | covered by `ansi-mixed` |
+| A child of the same OS user that reads the keychain or the vault file with the key | no sandbox; the vault is not a security boundary against code running as you. Use a container or separate user for that |
+| Secrets passed as command-line args (`{{vault:NAME}}`) | visible to same-user `ps` while the command runs. Prefer env injection |
+| `--subst` files hold the real value while the command runs; a SIGKILL of scrubrun leaves them substituted | restore runs on normal exit only |
+| Secrets under 8 chars | rejected on `add`; too short to scrub without false positives |
+| Weak KDF for human passphrases in `SCRUBRUN_KEY` | iterated SHA-256 (200k rounds); use a random key (what `init` creates) |
+| Case-folded matching | may redact text that equals a secret ignoring case or whitespace |
+| Partial edge characters | up to about one encoded character at the edge of a redacted base64 form can remain |
+
+## Build
+
+```
+cargo build --release     # about 0.6 MB binary
+cargo test                # 6 unit + 10 integration tests, about 25 s
+```
+
+## Not done
+
+- Keychain read/write (`init`, key lookup) is not covered by tests; tests use `SCRUBRUN_KEY`.
+- macOS only; Linux and Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
+- No integration recipes for Claude Code / Codex hooks, no transcript scrubbing of past sessions beyond `scan`.
+- The scrubber is a naive multi-pattern search (about 40 patterns per secret); many secrets multiply that cost.
+- The suite has not been run against any competitor.
+
+## Related projects
+
+The name is not related to, and this is not a fork of, [Infisical/agent-vault](https://github.com/Infisical/agent-vault) (an HTTP credential proxy and vault for AI agents) or [botiverse/agent-vault](https://github.com/botiverse/agent-vault). Different tool, different approach: scrubrun wraps a command and scrubs its output, and ships the red-team suite. It has not been compared against those or any other tool.
+
+MIT licensed.
