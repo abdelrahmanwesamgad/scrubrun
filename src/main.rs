@@ -236,6 +236,10 @@ fn main() {
         std::process::exit(2);
     }
     let r: Result<i32, String> = match a.first().map(String::as_str) {
+        Some("-V" | "--version") => {
+            println!("scrubrun {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
         Some("init") => (|| {
             if std::env::var("SCRUBRUN_KEY").map_or(true, |k| k.is_empty()) {
                 if vault::keychain_get().is_some() {

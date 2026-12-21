@@ -98,3 +98,10 @@ fn scan_reads_deep_folders_and_names_closed_ones() {
     }
     assert!(skipped[0].0.ends_with("locked"));
 }
+
+#[test]
+fn version_is_printed() {
+    let o = Command::new(env!("CARGO_BIN_EXE_scrubrun")).arg("--version").output().unwrap();
+    assert!(o.status.success());
+    assert_eq!(String::from_utf8_lossy(&o.stdout), concat!("scrubrun ", env!("CARGO_PKG_VERSION"), "\n"));
+}
