@@ -87,14 +87,30 @@ fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 pub fn scan(paths: &[PathBuf], vault_secrets: &[(String, String)]) -> Vec<Finding> {
+    scan_with_skipped(paths, vault_secrets).0
+}
+
+const MAX_BYTES: u64 = 50_000_000;
+
+/// Findings, plus the files that were not checked and why.
+pub fn scan_with_skipped(paths: &[PathBuf], vault_secrets: &[(String, String)]) -> (Vec<Finding>, Vec<(PathBuf, &'static str)>) {
     let mut files = vec![];
+    let mut skipped = vec![];
     for p in paths {
         walk(p, 0, &mut files);
     }
     let mut res = vec![];
     for f in files {
-        let Ok(data) = std::fs::read(&f) else { continue };
-        if data.len() > 5_000_000 || data[..data.len().min(8192)].contains(&0) {
+        if std::fs::metadata(&f).is_ok_and(|m| m.len() > MAX_BYTES) {
+            skipped.push((f, "over 50 MB"));
+            continue;
+        }
+        let Ok(data) = std::fs::read(&f) else {
+            skipped.push((f, "cannot be read"));
+            continue;
+        };
+        if data[..data.len().min(8192)].contains(&0) {
+            skipped.push((f, "binary"));
             continue;
         }
         let text = String::from_utf8_lossy(&data);
@@ -124,5 +140,5 @@ pub fn scan(paths: &[PathBuf], vault_secrets: &[(String, String)]) -> Vec<Findin
             }
         }
     }
-    res
+    (res, skipped)
 }

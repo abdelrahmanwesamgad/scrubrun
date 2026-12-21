@@ -193,3 +193,17 @@ fn scan_of_a_missing_path_is_an_error_not_clean() {
     assert_eq!(o.status.code(), Some(2));
     assert!(s(&o.stderr).contains("no such path: typo"));
 }
+
+#[test]
+fn scan_reads_large_files_and_names_what_it_skipped() {
+    let d = tempdir().unwrap();
+    let key = format!("STRIPE_KEY=sk_{}_FAKE0123456789abcdefFAKE\n", "live");
+    fs::write(d.path().join("big.log"), "x\n".repeat(3_000_000) + &key).unwrap();
+    fs::write(d.path().join("a.bin"), "a\0b").unwrap();
+    fs::File::create(d.path().join("huge.log")).unwrap().set_len(50_000_001).unwrap();
+    let o = av(d.path(), &["scan", "."], None);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(s(&o.stdout).contains("big.log:3000001"), "{}", s(&o.stdout));
+    let err = s(&o.stderr);
+    assert!(err.contains("not checked, over 50 MB: ./huge.log") && err.contains("1 binary file(s) not checked"), "{err}");
+}

@@ -261,11 +261,18 @@ fn main() {
                 return Err(format!("no such path: {p}"));
             }
             let secrets: Vec<(String, String)> = open().and_then(|v| v.load()).map(|m| m.into_iter().collect()).unwrap_or_default();
-            let f = scan::scan(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
+            let (f, skipped) = scan::scan_with_skipped(&a[1..].iter().map(PathBuf::from).collect::<Vec<_>>(), &secrets);
             for x in &f {
                 println!("{}:{}: {}{}", x.path.display(), x.line, x.kind, if x.len > 0 { format!(" (length {})", x.len) } else { String::new() });
             }
             println!("{} finding(s)", f.len());
+            let (binary, other): (Vec<_>, Vec<_>) = skipped.iter().partition(|(_, why)| *why == "binary");
+            for (p, why) in other {
+                eprintln!("[scrubrun] WARNING: not checked, {why}: {}", p.display());
+            }
+            if !binary.is_empty() {
+                eprintln!("[scrubrun] {} binary file(s) not checked", binary.len());
+            }
             Ok(if f.is_empty() { 0 } else { 1 })
         })(),
         Some("redteam") => (|| {
