@@ -176,6 +176,8 @@ fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf])
     if secrets.is_empty() {
         return;
     }
+    // File times lag the system clock: a few ms on Linux (coarse kernel clock), up to 2 s on FAT.
+    let start = start - std::time::Duration::from_secs(2);
     let mut files = vec![];
     fn walk(p: &std::path::Path, d: usize, o: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(p) else { return };
@@ -200,7 +202,7 @@ fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf])
         s.feed(&d);
         s.finish();
         if s.hits > 0 {
-            eprintln!("[scrubrun] WARNING: secret value found in file {} (written during the run; output scrubbing does not cover files)", f.display());
+            eprintln!("[scrubrun] WARNING: secret value found in file {} (written during or just before the run; output scrubbing does not cover files)", f.display());
         }
     }
 }

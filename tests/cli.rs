@@ -92,6 +92,23 @@ fn run_warns_about_secret_written_to_a_file() {
 }
 
 #[test]
+fn file_warning_tolerates_coarse_file_times() {
+    let d = setup();
+    fs::write(d.path().join("recent.txt"), FAKE).unwrap();
+    fs::write(d.path().join("old.txt"), FAKE).unwrap();
+    let set = |f: &str, ms| {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_millis(ms);
+        fs::File::options().write(true).open(d.path().join(f)).unwrap().set_modified(t).unwrap();
+    };
+    set("old.txt", 3_600_000);
+    set("recent.txt", 20);
+    let o = av(d.path(), &["run", "--", "true"], None);
+    let err = s(&o.stderr);
+    assert!(err.contains("recent.txt"), "{err}");
+    assert!(!err.contains("old.txt"), "{err}");
+}
+
+#[test]
 fn scan_finds_secrets_without_printing_them() {
     let d = setup();
     let proj = d.path().join("proj");
