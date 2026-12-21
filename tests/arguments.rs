@@ -37,3 +37,11 @@ fn wrong_arguments_are_errors_and_never_echo_a_secret() {
     // the vault cannot be opened: say so instead of just looking clean
     assert!(String::from_utf8_lossy(&tool("wrong", &["scan", "log.txt"]).stderr).contains("NOT looked for"));
 }
+
+#[test]
+fn scan_finds_keys_glued_to_a_name_or_url() {
+    let t = "ghp_fakefakefakefakefakefakefakefake1234";
+    for l in [format!("X={t}"), format!("curl https://x.invalid/?a={t}"), format!("git clone https://{t}@github.invalid/a/b"), "u=eyJfake.eyJfake0123456789abcdef.fakefake".into()] {
+        assert!(scrubrun::scan::scan_line(&l).iter().any(|(k, _)| k == "github token" || k == "jwt"), "{l}");
+    }
+}
