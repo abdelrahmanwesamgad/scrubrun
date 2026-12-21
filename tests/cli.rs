@@ -62,6 +62,19 @@ fn run_injects_env_scrubs_both_streams_and_hides_the_vault_key() {
 }
 
 #[test]
+fn run_warns_when_nothing_can_be_redacted() {
+    let empty = tempfile::tempdir().unwrap();
+    let o = av(empty.path(), &["run", "--", "sh", "-c", "echo hi"], None);
+    assert!(o.status.success() && s(&o.stdout) == "hi\n");
+    assert!(s(&o.stderr).contains("no secrets stored"), "{}", s(&o.stderr));
+    let d = setup();
+    let o = av(d.path(), &["run", "--", "sh", "-c", "echo hi"], None);
+    assert!(!s(&o.stderr).contains("WARNING"), "{}", s(&o.stderr));
+    let o = av(d.path(), &["run", "--only", "TYPO", "--", "sh", "-c", "echo hi"], None);
+    assert!(!o.status.success() && s(&o.stdout).is_empty() && s(&o.stderr).contains("TYPO"));
+}
+
+#[test]
 fn run_scrubs_encodings_from_a_real_child() {
     let d = setup();
     let o = av(d.path(), &["run", "--", "sh", "-c", "printf %s \"$API_KEY\" | base64; printf %s \"$API_KEY\" | xxd -p; printf %s \"$API_KEY\" | rev; printf %s \"$API_KEY\" | od -An -tx1"], None);

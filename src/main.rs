@@ -127,6 +127,12 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
     let cmdline = args.get(i + 1..).filter(|c| !c.is_empty()).ok_or("usage: scrubrun run [options] -- CMD [ARGS]")?;
     let all = open()?.load()?;
+    if all.is_empty() {
+        eprintln!("[scrubrun] WARNING: no secrets stored, so nothing will be redacted. Store one with `scrubrun add NAME`");
+    }
+    if let Some(n) = only.iter().flatten().find(|n| !all.contains_key(*n)) {
+        return Err(format!("--only: no secret named {n}"));
+    }
     let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().is_none_or(|o| o.contains(k))).collect();
     let cmdline: Vec<String> = cmdline.iter().map(|a| subst(a, &all)).collect::<Result<_, _>>()?;
     #[cfg(unix)]

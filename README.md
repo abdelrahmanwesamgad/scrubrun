@@ -40,7 +40,7 @@ $ scrubrun redteam          # 44 bypass attempts against scrubrun itself
 | `scrubrun init` | create a random key in the OS keychain (macOS `security`, Linux `secret-tool`) and an empty vault |
 | `scrubrun add NAME [--from-env VAR]` | store a secret; value comes from stdin (hidden on a tty) or an env var; never echoed; min 8 chars |
 | `scrubrun list` / `rm NAME` | names only. There is deliberately no `get` |
-| `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code |
+| `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code. Only stored secrets are redacted; it warns if none are stored |
 | `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (file is rewritten for the duration of the run, then restored) |
 | `scrubrun scan PATH...` | find secret-like values (known key prefixes, secret-named assignments, JWTs, high-entropy strings, and your vault values in any supported encoding). Prints file:line and kind, never the value. Exit 1 if anything is found |
 | `scrubrun redteam [--cmd WRAPPER]` | run the suite (below) |
