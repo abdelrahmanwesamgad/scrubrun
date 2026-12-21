@@ -69,3 +69,32 @@ fn scan_hides_names_paths_and_checksums_but_says_so() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("1 weak guess(es) not shown"));
     assert_eq!(run(&["scan", "--all", "f"]).status.code(), Some(1));
 }
+
+#[test]
+fn scan_knows_newer_key_formats() {
+    let keys = ["ghu_", "npm_", "hf_", "gsk_", "shpat_", "dop_v1_", "whsec_"].map(|p| format!("{p}{}", "Fake0123".repeat(9)));
+    for k in keys.iter().map(String::as_str).chain(["ASIAFAKEFAKEFAKEFAKE", "pypi-AgEIfake-fake_fakefakefakefakefakefakefakefakefakefake"]) {
+        assert!(scrubrun::scan::scan_line(&format!("v: {k}")).iter().any(|(kind, ..)| kind.contains("token") || kind.contains("key") || kind.contains("webhook")), "{k}");
+    }
+    for l in ["hf_transformers_model_loader_for_causal_lm", "npm_config_registry_and_other_long_names", "gsk_a_very_long_function_name_that_goes_on_and_on_and_on"] {
+        assert!(scrubrun::scan::scan_line(l).iter().all(|(.., weak)| *weak), "{l}");
+    }
+}
+
+#[test]
+fn scan_reads_deep_folders_and_names_closed_ones() {
+    let d = tempfile::tempdir().unwrap();
+    let deep = d.path().join("d/".repeat(20));
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join(".env.example"), "X=ghp_fakefakefakefakefakefakefakefake1234\n").unwrap();
+    let locked = d.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let (f, skipped) = scrubrun::scan::scan_with_skipped(&[d.path().to_path_buf()], &[]);
+    std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(f.len(), 1);
+    if skipped.is_empty() {
+        return; // root opens everything
+    }
+    assert!(skipped[0].0.ends_with("locked"));
+}

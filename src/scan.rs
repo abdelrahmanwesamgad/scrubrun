@@ -24,7 +24,30 @@ const PREFIXES: &[(&str, usize, &str)] = &[
     ("xoxp-", 20, "slack token"),
     ("AKIA", 20, "aws access key id"),
     ("AIza", 35, "google api key"),
+    ("pypi-AgEI", 50, "pypi token"),
+    ("xapp-", 40, "slack app token"),
+    // from here on the rest of the key is letters and digits only, which keeps `hf_some_function_name` out
+    ("ghu_", 40, "github token"),
+    ("ghr_", 40, "github token"),
+    ("npm_", 40, "npm token"),
+    ("hf_", 37, "hugging face token"),
+    ("gsk_", 50, "groq api key"),
+    ("ASIA", 20, "aws temporary key id"),
+    ("shpat_", 38, "shopify token"),
+    ("dop_v1_", 70, "digitalocean token"),
+    ("whsec_", 38, "stripe webhook secret"),
 ];
+const ALNUM_FROM: &str = "ghu_";
+
+/// The kind of a known key format, if `t` is one.
+fn known_key(t: &str) -> Option<&'static str> {
+    let strict = PREFIXES.iter().position(|(p, ..)| *p == ALNUM_FROM).unwrap_or(PREFIXES.len());
+    PREFIXES.iter().enumerate().find_map(|(i, (p, n, kind))| {
+        let rest = t.strip_prefix(p)?;
+        let rest_ok = i < strict || rest.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()).bytes().all(|b| b.is_ascii_alphanumeric());
+        (t.len() >= *n && rest_ok).then_some(*kind)
+    })
+}
 
 fn entropy(s: &str) -> f64 {
     let mut c = [0usize; 256];
@@ -88,7 +111,7 @@ pub fn scan_line(line: &str) -> Vec<(String, usize, bool)> {
     for tok in line.split(|c: char| !is_tok(c)).filter(|t| t.len() >= 20) {
         // `NAME=sk-...` and `https://ghp_...@host` are one token
         let parts = || tok.split(['=', '/']);
-        if let Some((_, _, k)) = PREFIXES.iter().find(|(p, n, _)| parts().any(|t| t.starts_with(p) && t.len() >= *n)) {
+        if let Some(k) = parts().find_map(known_key) {
             out.push((k.to_string(), tok.len(), false));
         } else if parts().any(|t| t.starts_with("eyJ") && t.matches('.').count() == 2 && t.len() >= 30) {
             out.push(("jwt".to_string(), tok.len(), false));
@@ -104,11 +127,14 @@ pub fn scan_line(line: &str) -> Vec<(String, usize, bool)> {
     out
 }
 
-fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn walk(p: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<(PathBuf, &'static str)>) {
     if p.is_file() {
         out.push(p.to_path_buf());
-    } else if depth < 12 {
-        let Ok(rd) = std::fs::read_dir(p) else { return };
+    } else if p.is_dir() {
+        let Ok(rd) = std::fs::read_dir(p) else {
+            skipped.push((p.to_path_buf(), "folder cannot be opened"));
+            return;
+        };
         let mut v: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         v.sort();
         for c in v {
@@ -116,7 +142,7 @@ fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if matches!(n.as_str(), ".git" | "target" | "node_modules" | ".scrubrun") || c.is_symlink() {
                 continue;
             }
-            walk(&c, depth + 1, out);
+            walk(&c, out, skipped);
         }
     }
 }
@@ -132,7 +158,7 @@ pub fn scan_with_skipped(paths: &[PathBuf], vault_secrets: &[(String, String)]) 
     let mut files = vec![];
     let mut skipped = vec![];
     for p in paths {
-        walk(p, 0, &mut files);
+        walk(p, &mut files, &mut skipped);
     }
     let mut res = vec![];
     for f in files {
