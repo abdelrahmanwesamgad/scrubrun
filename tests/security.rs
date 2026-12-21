@@ -77,3 +77,22 @@ fn termination_signal_restores_subst_files() {
         assert_eq!(fs::read_to_string(&f).unwrap(), orig, "SIG{sig} left the real secret in the --subst file");
     }
 }
+
+/// Evidence, not a bug: the vault and its directory are owner-only and hold no plaintext.
+#[cfg(unix)]
+#[test]
+fn vault_is_owner_only_and_not_plaintext() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempdir().unwrap();
+    let dir = d.path().join("v");
+    let mut c = Command::new(EXE);
+    c.args(["add", "API_KEY"]).env_clear().env("SCRUBRUN_DIR", &dir).env("SCRUBRUN_KEY", "k-not-real").stdin(Stdio::piped()).stdout(Stdio::null());
+    let mut ch = c.spawn().unwrap();
+    use std::io::Write;
+    writeln!(ch.stdin.take().unwrap(), "{FAKE}").unwrap();
+    assert!(ch.wait().unwrap().success());
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join("vault.bin")), 0o600);
+    assert!(!fs::read(dir.join("vault.bin")).unwrap().windows(8).any(|w| w == &FAKE.as_bytes()[..8]));
+}
