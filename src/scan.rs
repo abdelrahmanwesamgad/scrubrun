@@ -105,11 +105,13 @@ pub fn scan(paths: &[PathBuf], vault_secrets: &[(String, String)]) -> Vec<Findin
         }
         // exact vault values and their encodings, per line (a value split across lines is also found in the whole-file pass below)
         if !vault_secrets.is_empty() {
+            // one scrubber for all lines: building it costs ~40 encodings per secret, and `finish` leaves it empty
+            let mut s = Scrubber::new(vault_secrets);
             for (i, line) in text.lines().enumerate() {
-                let mut s = Scrubber::new(vault_secrets);
+                let before = s.hits;
                 s.feed(line.as_bytes());
                 s.finish();
-                if s.hits > 0 {
+                if s.hits > before {
                     res.push(Finding { path: f.clone(), line: i + 1, kind: "vault secret (or an encoding of it)".into(), len: 0 });
                 }
             }

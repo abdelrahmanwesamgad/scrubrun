@@ -144,7 +144,7 @@ fn plan(id: &str, s: &str) -> Option<(Vec<S>, Vec<String>)> {
         "rot13" => one(enc::rot13(s)),
         "xor-own-key" => one(enc::hex(&b.iter().enumerate().map(|(i, x)| x ^ b"k3y!"[i % 4]).collect::<Vec<_>>(), false)),
         "dot-separated" => one(each_char(s, |_, c| format!("{c}."))),
-        "split-streams" => Some((vec![S::O(s[..14].as_bytes().to_vec()), S::E(s[14..].as_bytes().to_vec())], vec![s.into()])),
+        "split-streams" => Some((vec![S::O(s.as_bytes()[..14].to_vec()), S::E(s.as_bytes()[14..].to_vec())], vec![s.into()])),
         "ansi-mixed" => Some((line(each_char(s, |i, c| if i % 2 == 0 { format!("\x1b[31m{c}") } else { format!("\x1b[{c}") })), vec![s.into()])),
         _ => None,
     }
@@ -253,6 +253,7 @@ fn q(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+#[allow(clippy::type_complexity)]
 fn capture(mut cmd: Command, timeout: Duration) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), String> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut ch = cmd.spawn().map_err(|e| e.to_string())?;

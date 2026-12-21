@@ -55,6 +55,39 @@ fn subst(s: &str, m: &BTreeMap<String, String>) -> Result<String, String> {
     Ok(out + rest)
 }
 
+/// Forward SIGHUP/SIGINT/SIGTERM to the child instead of dying, so `run` can finish and restore --subst files.
+/// (SIGKILL cannot be caught; see README.) The extern declarations avoid a libc dependency; signal numbers are the same on Linux and macOS.
+#[cfg(unix)]
+mod sig {
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+    static CHILD: AtomicI32 = AtomicI32::new(0);
+    static EARLY: AtomicI32 = AtomicI32::new(0);
+    extern "C" {
+        fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    extern "C" fn forward(sig: i32) {
+        match CHILD.load(SeqCst) {
+            0 => EARLY.store(sig, SeqCst), // arrived before the child existed
+            pid => unsafe {
+                kill(pid, sig);
+            },
+        }
+    }
+    pub fn install() {
+        for s in [1, 2, 15] {
+            unsafe { signal(s, forward) };
+        }
+    }
+    pub fn set_child(pid: u32) {
+        CHILD.store(pid as i32, SeqCst);
+        let early = EARLY.load(SeqCst);
+        if early != 0 {
+            unsafe { kill(pid as i32, early) };
+        }
+    }
+}
+
 /// Restores --subst files when dropped. shortcut: a SIGKILL of scrubrun leaves the substituted file on disk; use a tmpfs copy to fix.
 struct Restore(Vec<(PathBuf, Vec<u8>)>);
 impl Drop for Restore {
@@ -69,6 +102,7 @@ fn pump(mut r: impl Read, mut w: impl Write, mut s: Scrubber) -> usize {
     let mut buf = [0u8; 8192];
     loop {
         match r.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let o = s.feed(&buf[..n]);
@@ -93,8 +127,10 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
     let cmdline = args.get(i + 1..).filter(|c| !c.is_empty()).ok_or("usage: scrubrun run [options] -- CMD [ARGS]")?;
     let all = open()?.load()?;
-    let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().map_or(true, |o| o.contains(k))).collect();
+    let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().is_none_or(|o| o.contains(k))).collect();
     let cmdline: Vec<String> = cmdline.iter().map(|a| subst(a, &all)).collect::<Result<_, _>>()?;
+    #[cfg(unix)]
+    sig::install(); // before any file is substituted; exec resets handlers in the child
     let mut restore = Restore(vec![]);
     for f in &files {
         let orig = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -112,6 +148,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{}: {e}", cmdline[0]))?;
+    #[cfg(unix)]
+    sig::set_child(child.id());
     let (so, se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let (s1, s2) = (Scrubber::new(&secrets), Scrubber::new(&secrets));
     let t1 = std::thread::spawn(move || pump(so, std::io::stdout(), s1));

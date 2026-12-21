@@ -20,7 +20,7 @@ fn b64_aligned(s: &[u8], url: bool) -> Vec<Vec<u8>> {
             d.extend(s);
             let e = enc::b64(&d, url, false).into_bytes();
             let mut v = e[[0, 2, 3][k]..].to_vec();
-            if (k + s.len()) % 3 != 0 {
+            if !(k + s.len()).is_multiple_of(3) {
                 v.pop(); // last char mixes in bytes that follow the secret
             }
             v

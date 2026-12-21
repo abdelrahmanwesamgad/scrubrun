@@ -134,7 +134,7 @@ KNOWN LIMITS, not stopped and not claimed:
 | Mixed ANSI tricks that defeat both squash modes | covered by `ansi-mixed` |
 | A child of the same OS user that reads the keychain or the vault file with the key | no sandbox; the vault is not a security boundary against code running as you. Use a container or separate user for that |
 | Secrets passed as command-line args (`{{vault:NAME}}`) | visible to same-user `ps` while the command runs. Prefer env injection |
-| `--subst` files hold the real value while the command runs; a SIGKILL of scrubrun leaves them substituted | restore runs on normal exit only |
+| `--subst` files hold the real value while the command runs; a SIGKILL of scrubrun (or a crash/power loss) leaves them substituted | restore runs on normal exit and on SIGHUP/SIGINT/SIGTERM (forwarded to the child); SIGKILL cannot be caught |
 | Secrets under 8 chars | rejected on `add`; too short to scrub without false positives |
 | Weak KDF for human passphrases in `SCRUBRUN_KEY` | iterated SHA-256 (200k rounds); use a random key (what `init` creates) |
 | Case-folded matching | may redact text that equals a secret ignoring case or whitespace |
