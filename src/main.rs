@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+// std's print macros panic when the reader is gone (`| head`); losing the rest of the text is fine, crashing is not.
+macro_rules! print { ($($t:tt)*) => {{ let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($t)*)); }} }
+macro_rules! println { ($($t:tt)*) => {{ let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!("{}\n", format_args!($($t)*))); }} }
+macro_rules! eprintln { ($($t:tt)*) => {{ let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{}\n", format_args!($($t)*))); }} }
+
 const USAGE: &str = "scrubrun: run commands with secrets injected and every output scrubbed
 
   scrubrun init                       create the key in the OS keychain (or just an empty vault if SCRUBRUN_KEY is set)
@@ -34,7 +39,7 @@ fn read_value(from_env: Option<String>) -> Result<String, String> {
     let r = std::io::stdin().read_line(&mut s);
     if tty {
         let _ = Command::new("stty").arg("echo").status();
-        eprintln!();
+        eprintln!("");
     }
     r.map_err(|e| e.to_string())?;
     let s = s.trim_end_matches(['\n', '\r']).to_string();
