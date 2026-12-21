@@ -2,7 +2,7 @@
 
 Run a command with secrets injected as env vars and its output scrubbed, where the scrubber assumes the child is adversarial: it matches base64, hex, URL-encoding, reversed and escaped forms, and values split across reads, lines or ANSI codes. Ships a public red-team suite you can point at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
 
-Status: v0.1, tested on macOS only. The OS-keychain path is written but not tested (see "Not done").
+Status: v0.1, tests run on macOS and Linux. The OS-keychain path is written but not tested (see "Not done").
 
 ## 20-second demo
 
@@ -150,7 +150,7 @@ cargo test                # 6 unit + 10 integration tests, about 25 s
 ## Not done
 
 - Keychain read/write (`init`, key lookup) is not covered by tests; tests use `SCRUBRUN_KEY`.
-- macOS only; Linux and Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
+- macOS and Linux only; Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
 - No integration recipes for Claude Code / Codex hooks, no transcript scrubbing of past sessions beyond `scan`.
 - The scrubber is a naive multi-pattern search (about 40 patterns per secret); many secrets multiply that cost.
 - The suite has not been run against any competitor.
