@@ -46,10 +46,10 @@ $ scrubrun redteam          # 44 bypass attempts against scrubrun itself
 | Command | What it does |
 |---|---|
 | `scrubrun init` | create a random key in the OS keychain (macOS `security`, Linux `secret-tool`) and an empty vault |
-| `scrubrun add NAME [--from-env VAR]` | store a secret; value comes from stdin (hidden on a tty) or an env var; never echoed; min 8 chars |
+| `scrubrun add NAME [--from-env VAR]` | store a secret; value comes from stdin (hidden on a tty) or an env var; never echoed; min 8 chars. Multi-line values work (`scrubrun add DEPLOY_KEY < key.pem`), and each long line of one is redacted on its own too |
 | `scrubrun list` / `rm NAME` | names only. There is deliberately no `get` |
 | `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code. Only stored secrets are redacted; it warns if none are stored |
-| `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (file is rewritten for the duration of the run, then restored) |
+| `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (text files; rewritten for the duration of the run, then restored. If the command edits the file, its edits stay and the values become placeholders again) |
 | `scrubrun scan [--all] PATH...` | find secret-like values (known key prefixes, secret-named assignments, JWTs, high-entropy strings, and your vault values in any supported encoding). Prints file:line and kind, never the value. Exit 1 if anything is found. Weak guesses (random-looking text that is more likely a name, path or checksum) are only counted; `--all` lists them. Files over 50 MB, unreadable or binary are not checked, and it says so |
 | `scrubrun hook` | clean tool output inside Claude Code (below) |
 | `scrubrun redteam [--cmd WRAPPER]` | run the suite (below) |

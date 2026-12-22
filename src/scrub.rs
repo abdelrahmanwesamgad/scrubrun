@@ -169,7 +169,9 @@ impl Scrubber {
     pub fn new(secrets: &[(String, String)]) -> Self {
         let mut pats = vec![];
         for (i, (_, v)) in secrets.iter().enumerate() {
-            for p in variants(v) {
+            // one line of a private key is worth hiding too: `head key.pem`
+            let lines = v.lines().filter(|l| v.contains('\n') && l.len() >= 20 && !l.starts_with("-----") && !l.contains(' '));
+            for p in variants(v).into_iter().chain(lines.flat_map(variants)) {
                 pats.push((p, i));
             }
         }

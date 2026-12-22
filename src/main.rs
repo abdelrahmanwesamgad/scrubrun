@@ -37,7 +37,17 @@ fn read_value(from_env: Option<String>) -> Result<String, String> {
         eprint!("value (hidden): ");
     }
     let mut s = String::new();
-    let r = std::io::stdin().read_line(&mut s);
+    // piped: all of it, a private key has many lines. Typed: one line, or up to the END line of a pasted key.
+    let r = if tty {
+        loop {
+            match std::io::stdin().read_line(&mut s) {
+                Ok(n) if n > 0 && s.starts_with("-----BEGIN ") && !s.contains("-----END ") => continue,
+                r => break r,
+            }
+        }
+    } else {
+        std::io::stdin().read_to_string(&mut s)
+    };
     if tty {
         let _ = Command::new("stty").arg("echo").status();
         eprintln!("");
@@ -95,13 +105,44 @@ mod sig {
 }
 
 /// Restores --subst files when dropped. shortcut: a SIGKILL of scrubrun leaves the substituted file on disk; use a tmpfs copy to fix.
-struct Restore(Vec<(PathBuf, Vec<u8>)>);
+struct Restore {
+    /// path, content before, content with the secrets filled in
+    files: Vec<(PathBuf, String, String)>,
+    secrets: BTreeMap<String, String>,
+}
 impl Drop for Restore {
     fn drop(&mut self) {
-        for (p, d) in &self.0 {
-            let _ = std::fs::write(p, d);
+        for (p, orig, filled) in &self.files {
+            let r = match std::fs::read(p) {
+                // the command, or another run on the same file, changed it: keep that, and take the values out again
+                Ok(now) if now != filled.as_bytes() => std::fs::write(p, unsubst(now, &self.secrets)),
+                _ => std::fs::write(p, orig),
+            };
+            if let Err(e) = r {
+                eprintln!("[scrubrun] WARNING: {} may still hold secrets: {e}", p.display());
+            }
         }
     }
+}
+
+/// Every secret value back to its `{{vault:NAME}}`, longest first so that a value inside another does not cut it.
+fn unsubst(mut d: Vec<u8>, m: &BTreeMap<String, String>) -> Vec<u8> {
+    let mut by_len: Vec<_> = m.iter().collect();
+    by_len.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+    for (name, v) in by_len {
+        let (v, mut out, mut i) = (v.as_bytes(), vec![], 0);
+        while i < d.len() {
+            if d[i..].starts_with(v) {
+                out.extend(format!("{{{{vault:{name}}}}}").into_bytes());
+                i += v.len();
+            } else {
+                out.push(d[i]);
+                i += 1;
+            }
+        }
+        d = out;
+    }
+    d
 }
 
 fn pump(mut r: impl Read, mut w: impl Write, mut s: Scrubber) -> usize {
@@ -140,14 +181,16 @@ fn run(args: &[String]) -> Result<i32, String> {
         return Err(format!("--only: no secret named {n}"));
     }
     let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().is_none_or(|o| o.contains(k))).collect();
+    let shown = &cmdline[0]; // before the values go in: error messages print it
     let cmdline: Vec<String> = cmdline.iter().map(|a| subst(a, &all)).collect::<Result<_, _>>()?;
     #[cfg(unix)]
     sig::install(); // before any file is substituted; exec resets handlers in the child
-    let mut restore = Restore(vec![]);
+    let mut restore = Restore { files: vec![], secrets: all.clone() };
     for f in &files {
         let orig = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        let new = subst(&String::from_utf8_lossy(&orig), &all)?;
-        restore.0.push((f.clone(), orig));
+        let orig = String::from_utf8(orig).map_err(|_| format!("{}: not a text file", f.display()))?;
+        let new = subst(&orig, &all)?;
+        restore.files.push((f.clone(), orig, new.clone()));
         std::fs::write(f, new).map_err(|e| e.to_string())?;
     }
     let secrets: Vec<(String, String)> = all.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -159,7 +202,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{}: {e}", cmdline[0]))?;
+        .map_err(|e| format!("{shown}: {e}"))?;
     #[cfg(unix)]
     sig::set_child(child.id());
     let (so, se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -172,7 +215,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     if hits > 0 {
         eprintln!("[scrubrun] {hits} redaction(s)");
     }
-    warn_files(&secrets, start, &files);
+    warn_files(&secrets, start);
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
@@ -184,7 +227,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 }
 
 /// Output scrubbing cannot cover files. Tell the user (names only) if a secret landed in a file written during the run.
-fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf]) {
+fn warn_files(secrets: &[(String, String)], start: SystemTime) {
     if secrets.is_empty() {
         return;
     }
@@ -206,7 +249,7 @@ fn warn_files(secrets: &[(String, String)], start: SystemTime, skip: &[PathBuf])
     walk(std::path::Path::new("."), 0, &mut files);
     for f in files {
         let Ok(m) = std::fs::metadata(&f) else { continue };
-        if m.len() > 5_000_000 || m.modified().map_or(true, |t| t < start) || skip.iter().any(|s| s.ends_with(&f) || f.ends_with(s)) {
+        if m.len() > 5_000_000 || m.modified().map_or(true, |t| t < start) {
             continue;
         }
         let Ok(d) = std::fs::read(&f) else { continue };
@@ -255,6 +298,7 @@ fn main() {
                 }
             }
             let v = open()?;
+            let _lock = v.lock()?;
             let m = v.load()?;
             v.save(&m)?;
             println!("vault ready at {}", vault::default_dir().display());
@@ -270,16 +314,19 @@ fn main() {
             let val = read_value(from)?;
             if val.len() < 8 { return Err("secret too short (min 8 chars; shorter values cannot be scrubbed without false positives)".into()); }
             let v = open()?;
+            let _lock = v.lock()?;
             let mut m = v.load()?;
+            let lines = val.lines().count();
             m.insert(name.clone(), val);
             v.save(&m)?;
-            println!("stored {name}");
+            println!("stored {name}{}", if lines > 1 { format!(" ({lines} lines)") } else { String::new() });
             Ok(0)
         })(),
         Some("list") => open().and_then(|v| v.load()).map(|m| { m.keys().for_each(|k| println!("{k}")); 0 }),
         Some("rm") => (|| {
             let name = a.get(1).ok_or("usage: scrubrun rm NAME")?;
             let v = open()?;
+            let _lock = v.lock()?;
             let mut m = v.load()?;
             if m.remove(name).is_none() { return Err(format!("no secret named {name}")); }
             v.save(&m)?;

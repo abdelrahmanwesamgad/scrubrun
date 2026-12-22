@@ -79,6 +79,17 @@ impl Vault {
         Vault { path: dir.join("vault.bin"), key: derive(key_material) }
     }
 
+    /// Hold this from load to save: of two `add`s at once, the later save would drop the other's secret.
+    pub fn lock(&self) -> Result<std::fs::File, String> {
+        let dir = self.path.parent().unwrap();
+        let open = || {
+            std::fs::create_dir_all(dir)?;
+            let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("lock"))?;
+            f.lock().map(|()| f)
+        };
+        open().map_err(|e: std::io::Error| e.to_string())
+    }
+
     pub fn load(&self) -> Result<BTreeMap<String, String>, String> {
         let data = match std::fs::read(&self.path) {
             Ok(d) => d,
