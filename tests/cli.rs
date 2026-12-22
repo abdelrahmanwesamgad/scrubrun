@@ -255,7 +255,7 @@ fn codex_hook_replaces_the_output_and_never_fails_open() {
     let mcp = answer(hook(serde_json::json!({"content": [{"type": "text", "text": FAKE}]})));
     assert!(mcp.ends_with(r#"{"content":[{"text":"[REDACTED:API_KEY]","type":"text"}]}"#), "{mcp}");
     assert_eq!(hook("ok".into()), "");
-    assert_eq!(av(d.path(), &["hook", "--codx"], Some("{}")).status.code(), Some(2));
+    assert_eq!(av(d.path(), &["hook", "--codx"], None).status.code(), Some(2));
     // exit code 2 makes Codex withhold the output
     assert_eq!(av(d.path(), &["hook", "--codex"], Some("not json")).status.code(), Some(2));
     fs::write(d.path().join("vault.bin"), "broken").unwrap();
