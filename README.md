@@ -1,6 +1,17 @@
 # scrubrun
 
-Run a command with secrets injected as env vars and its output scrubbed, where the scrubber assumes the child is adversarial: it matches base64, hex, URL-encoding, reversed and escaped forms, and values split across reads, lines or ANSI codes. Ships a public red-team suite you can point at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
+**Keep your API keys out of your AI agent's chat.** Ask Claude Code to read a config file, and any key in it lands in the conversation. With scrubrun's hook on, Claude sees this instead:
+
+```diff
+  $ cat config.txt
+  PORT=3000
+- STRIPE_KEY=sk-fake-DEMO-0123456789abcdef
++ STRIPE_KEY=[REDACTED:STRIPE_KEY]
+```
+
+(Two real Claude Code runs with a demo key, without and with the hook.) Store each key once with `scrubrun add`, then [add the hook](#use-it-with-claude-code).
+
+It also works without Claude: `scrubrun run -- CMD` gives a command its secrets as env vars and cleans what it prints. It catches keys that come out as base64, hex, URL-encoded, reversed or escaped, or split across lines or color codes. A public red-team suite tests that, and you can point it at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
 
 Status: v0.1, tests run on macOS and Linux. The OS-keychain path is written but not tested (see "Not done").
 
