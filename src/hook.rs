@@ -1,4 +1,4 @@
-//! Claude Code hook: cleans a tool's output before the model sees it. Works on every string in the output, so it does
+//! Claude Code and Codex hook: cleans a tool's output before the model sees it. Works on every string in the output, so it does
 //! not depend on the tool. It does not touch the command: permission rules are checked against a command a hook rewrote.
 use crate::scrub::scrub_all;
 use serde_json::{json, Value};
@@ -26,10 +26,16 @@ fn withhold(v: &Value, note: &str) -> Value {
 }
 
 /// The hook's answer to one event, or None to leave everything as it is.
-pub fn respond(input: &str, secrets: Result<Secrets, String>) -> Result<Option<Value>, String> {
+/// Codex has no field for a changed output: it shows the model the reason of a block instead of the output.
+pub fn respond(input: &str, secrets: Result<Secrets, String>, codex: bool) -> Result<Option<Value>, String> {
     let d: Value = serde_json::from_str(input).map_err(|e| format!("hook input is not JSON: {e}"))?;
     let warn = |m: String| Ok(Some(json!({ "systemMessage": format!("scrubrun: {m}") })));
-    let replace = |v: Value| Ok(Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": v } })));
+    let replace = |v: Value| Ok(Some(if codex {
+        let text = v.as_str().map_or_else(|| v.to_string(), String::from);
+        json!({ "decision": "block", "reason": format!("The tool call has run; this is not an error. Its output, with stored secrets redacted by scrubrun:\n{text}") })
+    } else {
+        json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": v } })
+    }));
     let failed = match d["hook_event_name"].as_str() {
         Some("PostToolUse") => false,
         Some("PostToolUseFailure") => true,

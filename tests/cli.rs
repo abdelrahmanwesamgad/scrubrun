@@ -234,3 +234,31 @@ fn claude_code_hook_cleans_output_and_never_fails_open() {
     let w = hook("PostToolUse", "tool_response", serde_json::json!({"stdout": FAKE, "isImage": false}));
     assert!(w.contains("withheld") && w.contains("\"isImage\":false") && !w.contains("AVRT"), "{w}");
 }
+
+#[test]
+fn codex_hook_replaces_the_output_and_never_fails_open() {
+    let d = setup();
+    let hook = |value: serde_json::Value| {
+        let i = serde_json::json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "turn_id": "1", "tool_response": value}).to_string();
+        let o = av(d.path(), &["hook", "--codex"], Some(&i));
+        assert!(o.status.success(), "{}", s(&o.stderr));
+        s(&o.stdout)
+    };
+    let answer = |out: String| {
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        // Codex rejects an answer with fields it does not know, and then shows the original
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["decision", "reason"]);
+        assert_eq!(v["decision"], "block");
+        v["reason"].as_str().unwrap().to_string()
+    };
+    assert!(answer(hook(format!("a\nk={FAKE}\nb").into())).ends_with(":\na\nk=[REDACTED:API_KEY]\nb"));
+    let mcp = answer(hook(serde_json::json!({"content": [{"type": "text", "text": FAKE}]})));
+    assert!(mcp.ends_with(r#"{"content":[{"text":"[REDACTED:API_KEY]","type":"text"}]}"#), "{mcp}");
+    assert_eq!(hook("ok".into()), "");
+    assert_eq!(av(d.path(), &["hook", "--codx"], Some("{}")).status.code(), Some(2));
+    // exit code 2 makes Codex withhold the output
+    assert_eq!(av(d.path(), &["hook", "--codex"], Some("not json")).status.code(), Some(2));
+    fs::write(d.path().join("vault.bin"), "broken").unwrap();
+    let w = answer(hook(FAKE.into()));
+    assert!(w.contains("withheld") && !w.contains(FAKE), "{w}");
+}

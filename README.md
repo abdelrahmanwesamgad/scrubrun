@@ -9,9 +9,9 @@
 + STRIPE_KEY=[REDACTED:STRIPE_KEY]
 ```
 
-(Two real Claude Code runs with a demo key, without and with the hook.) Store each key once with `scrubrun add`, then [add the hook](#use-it-with-claude-code).
+(Two real Claude Code runs with a demo key, without and with the hook.) Store each key once with `scrubrun add`, then add the hook to [Claude Code](#use-it-with-claude-code) or [Codex](#use-it-with-codex).
 
-It also works without Claude: `scrubrun run -- CMD` gives a command its secrets as env vars and cleans what it prints. It catches keys that come out as base64, hex, URL-encoded, reversed or escaped, or split across lines or color codes. A public red-team suite tests that, and you can point it at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
+It also works without an agent: `scrubrun run -- CMD` gives a command its secrets as env vars and cleans what it prints. It catches keys that come out as base64, hex, URL-encoded, reversed or escaped, or split across lines or color codes. A public red-team suite tests that, and you can point it at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
 
 Status: v0.1. Tests run on macOS and Linux, including against each system's real keychain.
 
@@ -74,7 +74,7 @@ $ scrubrun redteam          # 44 bypass attempts against scrubrun itself
 | `scrubrun run [--only A,B] [--subst FILE]... -- CMD ARGS` | inject secrets as env vars into the child only, scrub its stdout and stderr, pass through its exit code. Only stored secrets are redacted; it warns if none are stored |
 | `{{vault:NAME}}` | substituted in CMD ARGS, and in files given with `--subst` (text files; rewritten for the duration of the run, then restored. If the command edits the file, its edits stay and the values become placeholders again) |
 | `scrubrun scan [--all] PATH...` | find secret-like values (known key prefixes, secret-named assignments, JWTs, high-entropy strings, and your vault values in any supported encoding). Prints file:line and kind, never the value. Exit 1 if anything is found. Weak guesses (random-looking text that is more likely a name, path or checksum) are only counted; `--all` lists them. Files over 50 MB, unreadable or binary are not checked, and it says so |
-| `scrubrun hook` | clean tool output inside Claude Code (below) |
+| `scrubrun hook [--codex]` | clean tool output inside Claude Code or Codex (below) |
 | `scrubrun redteam [--cmd WRAPPER]` | run the suite (below) |
 
 Key source: `SCRUBRUN_KEY` if set, else the OS keychain. Store: `$SCRUBRUN_DIR` or `~/.scrubrun/vault.bin` (ChaCha20-Poly1305, 0600). `SCRUBRUN_KEY` is removed from the child's environment, so the child cannot decrypt the vault from env.
@@ -116,6 +116,36 @@ Only secrets you stored with `scrubrun add` are redacted. Your commands and perm
 - **Failed commands are not cleaned.** Claude Code does not let a hook change the output of a failed tool call, so Claude sees it. scrubrun then shows you a notice that names the secret, so you can replace it. For a command that may fail and print a secret, use `scrubrun run -- CMD`, which cleans both cases.
 - If the vault cannot be opened, the output is withheld, not passed through. If `scrubrun` itself is missing or crashes, Claude Code shows the original output.
 - Files you attach with `@file` and text you type do not go through tools, so they are not cleaned.
+
+## Use it with Codex
+
+Steps 1 and 2 are the same as for Claude Code. Then:
+
+3. Add this to `~/.codex/hooks.json`:
+
+   ```json
+   {
+     "hooks": {
+       "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook --codex" }] }]
+     }
+   }
+   ```
+
+4. Start Codex, then review and trust the hook when it asks (or type `/hooks`). **Codex does not run a hook you have not trusted, and then nothing is cleaned.**
+
+5. Check that it works, with a value that is not secret:
+
+   ```bash
+   echo hello-scrubrun | scrubrun add TEST_VALUE
+   ```
+
+   Ask Codex to run `echo hello-scrubrun`. It should see `[REDACTED:TEST_VALUE]`. Then remove it: `scrubrun rm TEST_VALUE`.
+
+Codex marks a cleaned call as "blocked": that is how a Codex hook replaces an output. The command itself has already run. Checked in live runs with Codex 0.179.0-alpha.5.1, with commands that succeed, fail, and print the key as base64.
+
+- **Failed commands are cleaned too.**
+- **A command that is still running is not cleaned.** Codex calls the hook when a command ends. If it shows the model a part of the output before that, that part goes through as it is. For a long command that may print a secret, use `scrubrun run -- CMD`.
+- If the vault cannot be opened, the output is withheld. If `scrubrun` itself is missing, Codex shows the original output.
 
 ## What the scrubber matches
 
@@ -228,7 +258,7 @@ cargo test                # about 30 s
 ## Not done
 
 - macOS and Linux only; Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
-- No integration for Codex, no transcript scrubbing of past sessions beyond `scan`.
+- No transcript scrubbing of past sessions beyond `scan`.
 - The scrubber is a naive multi-pattern search (about 40 patterns per secret); many secrets multiply that cost.
 - The suite has not been run against any competitor.
 
