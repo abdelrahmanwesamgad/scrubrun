@@ -13,7 +13,7 @@
 
 It also works without Claude: `scrubrun run -- CMD` gives a command its secrets as env vars and cleans what it prints. It catches keys that come out as base64, hex, URL-encoded, reversed or escaped, or split across lines or color codes. A public red-team suite tests that, and you can point it at any other secret-scrubbing wrapper. One Rust binary, two crypto dependencies.
 
-Status: v0.1, tests run on macOS and Linux. The OS-keychain path is written but not tested (see "Not done").
+Status: v0.1. Tests run on macOS and Linux, including against each system's real keychain.
 
 ## Install
 
@@ -196,7 +196,6 @@ cargo test                # about 30 s
 
 ## Not done
 
-- Keychain read/write (`init`, key lookup) is not covered by tests; tests use `SCRUBRUN_KEY`.
 - macOS and Linux only; Windows untested. The vault uses `/dev/urandom` and Unix file modes, so Windows will not build as is.
 - No integration for Codex, no transcript scrubbing of past sessions beyond `scan`.
 - The scrubber is a naive multi-pattern search (about 40 patterns per secret); many secrets multiply that cost.
