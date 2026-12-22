@@ -17,13 +17,19 @@ Status: v0.1. Tests run on macOS and Linux, including against each system's real
 
 ## Install
 
+With [Homebrew](https://brew.sh), on macOS or Linux (x86_64):
+
+```bash
+brew install abdelrahmanwesamgad/tap/scrubrun
+```
+
+With [Rust](https://rustup.rs), on macOS or Linux:
+
 ```bash
 cargo install --locked --git https://github.com/abdelrahmanwesamgad/scrubrun
 ```
 
-Needs [Rust](https://rustup.rs). Runs on macOS and Linux.
-
-Without Rust, download the release binary (macOS, or Linux on x86_64) and check it against its published checksum:
+Without either, download the release binary (macOS, or Linux on x86_64) and check it against its published checksum:
 
 ```bash
 t=$(uname -m | sed s/arm64/aarch64/)-$([ "$(uname)" = Darwin ] && echo apple-darwin || echo unknown-linux-musl)
