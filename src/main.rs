@@ -290,8 +290,10 @@ fn main() {
         }
         Some("init") => (|| {
             if std::env::var("SCRUBRUN_KEY").map_or(true, |k| k.is_empty()) {
-                if vault::keychain_get().is_some() {
+                if vault::keychain_get()?.is_some() {
                     println!("key already in keychain");
+                } else if vault::default_dir().join("vault.bin").exists() {
+                    return Err(format!("{} exists, but its key is not in the keychain. Set SCRUBRUN_KEY to the key it was made with, or move that file away to start over", vault::default_dir().join("vault.bin").display()));
                 } else {
                     vault::keychain_set(&scrubrun::enc::hex(&vault::random(32), false))?;
                     println!("created key in the OS keychain");

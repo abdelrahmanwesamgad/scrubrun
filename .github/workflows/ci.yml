@@ -21,4 +21,16 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked
+      - name: real keychain (throwaway)
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            security create-keychain -p test t.keychain
+            security unlock-keychain -p test t.keychain
+            security list-keychains -s t.keychain
+            security default-keychain -s t.keychain
+            cargo test --locked --test keychain -- --ignored
+          else
+            sudo apt-get update -q && sudo apt-get install -yq gnome-keyring libsecret-tools
+            dbus-run-session -- sh -c 'echo test | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked --test keychain -- --ignored'
+          fi
       - run: cargo clippy --all-targets --locked -- -D warnings

@@ -34,29 +34,43 @@ fn derive(material: &str) -> [u8; 32] {
     h
 }
 
-// Keychain access shells out to the OS tool. UNTESTED in this repo's test suite (tests use SCRUBRUN_KEY only).
-pub fn keychain_get() -> Option<String> {
-    let out = if cfg!(target_os = "macos") {
-        Command::new("security").args(["find-generic-password", "-s", "scrubrun", "-a", "default", "-w"]).output().ok()?
+// Keychain access shells out to the OS tool. tests/keychain.rs covers it, in CI against the real keychain.
+
+/// Ok(None) only when there is no key. A locked or refused keychain is an error, or `init` would replace a key it could not read.
+pub fn keychain_get() -> Result<Option<String>, String> {
+    let (tool, args): (_, &[&str]) = if cfg!(target_os = "macos") {
+        ("security", &["find-generic-password", "-s", "scrubrun", "-a", "default", "-w"])
     } else {
-        Command::new("secret-tool").args(["lookup", "service", "scrubrun"]).output().ok()?
+        ("secret-tool", &["lookup", "service", "scrubrun"])
     };
-    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
-    (out.status.success() && !s.is_empty()).then_some(s)
+    let out = Command::new(tool).args(args).output().map_err(|e| format!("cannot run {tool}: {e}"))?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && !s.is_empty() {
+        return Ok(Some(s));
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    // "not found" is exit 44 on macOS, and exit 1 without a message from secret-tool
+    if if cfg!(target_os = "macos") { out.status.code() == Some(44) } else { err.is_empty() } {
+        return Ok(None);
+    }
+    Err(format!("cannot read the key from the OS keychain (is it locked?): {err}"))
 }
 
+/// Call only after `keychain_get` found no key.
 pub fn keychain_set(key: &str) -> Result<(), String> {
-    let st = if cfg!(target_os = "macos") {
-        // shortcut: key is briefly visible in this process's argv to same-user `ps`; use a keychain API binding to fix.
-        Command::new("security").args(["add-generic-password", "-U", "-s", "scrubrun", "-a", "default", "-w", key]).status()
+    // both tools take the key on stdin: as an argument, every user could see it in `ps`
+    let (tool, args, input): (_, &[&str], _) = if cfg!(target_os = "macos") {
+        ("security", &["-i"], format!("add-generic-password -s scrubrun -a default -w {key}\n"))
     } else {
-        let mut c = Command::new("secret-tool").args(["store", "--label=scrubrun", "service", "scrubrun"]).stdin(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-        c.stdin.take().unwrap().write_all(key.as_bytes()).map_err(|e| e.to_string())?;
-        c.wait()
+        ("secret-tool", &["store", "--label=scrubrun", "service", "scrubrun"], key.to_string())
     };
-    match st {
-        Ok(s) if s.success() => Ok(()),
-        _ => Err("could not store key in the OS keychain".into()),
+    let mut c = Command::new(tool).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| format!("cannot run {tool}: {e}"))?;
+    let sent = c.stdin.take().unwrap().write_all(input.as_bytes());
+    c.wait().and(sent).map_err(|e| e.to_string())?;
+    // read it back: a key that was not really stored would lock the vault for good
+    match keychain_get()? {
+        Some(k) if k == key => Ok(()),
+        _ => Err("could not store the key in the OS keychain".into()),
     }
 }
 
@@ -66,7 +80,7 @@ pub fn resolve_key() -> Result<String, String> {
             return Ok(k);
         }
     }
-    keychain_get().ok_or_else(|| "no key: set SCRUBRUN_KEY or run `scrubrun init` to create one in the OS keychain".to_string())
+    keychain_get()?.ok_or_else(|| "no key: set SCRUBRUN_KEY or run `scrubrun init` to create one in the OS keychain".to_string())
 }
 
 pub struct Vault {
