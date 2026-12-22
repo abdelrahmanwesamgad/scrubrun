@@ -69,16 +69,39 @@ Key source: `SCRUBRUN_KEY` if set, else the OS keychain. Store: `$SCRUBRUN_DIR` 
 
 ## Use it with Claude Code
 
-`scrubrun hook` cleans what tools print before Claude sees it: shell commands, file reads, searches, MCP tools. Add this to `~/.claude/settings.json` (or a project's `.claude/settings.json`), with the full path if `scrubrun` is not on your PATH:
+`scrubrun hook` cleans what tools print before Claude sees it: shell commands, file reads, searches, MCP tools.
 
-```json
-{
-  "hooks": {
-    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }],
-    "PostToolUseFailure": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }]
-  }
-}
-```
+1. Put `scrubrun` where Claude Code can find it (`cargo install` already did). If it cannot be found, nothing is cleaned.
+
+   ```bash
+   sudo mkdir -p /usr/local/bin && sudo mv scrubrun /usr/local/bin/
+   ```
+
+2. Create the key, then store each secret. `add` asks for the value and does not show it:
+
+   ```bash
+   scrubrun init
+   scrubrun add STRIPE_KEY
+   ```
+
+3. Add this to `~/.claude/settings.json` (or a project's `.claude/settings.json`) and start a new session:
+
+   ```json
+   {
+     "hooks": {
+       "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }],
+       "PostToolUseFailure": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "scrubrun hook" }] }]
+     }
+   }
+   ```
+
+4. Check that it works, with a value that is not secret:
+
+   ```bash
+   echo hello-scrubrun | scrubrun add TEST_VALUE
+   ```
+
+   Ask Claude to run `echo hello-scrubrun`. It should see `[REDACTED:TEST_VALUE]`. Then remove it: `scrubrun rm TEST_VALUE`.
 
 Only secrets you stored with `scrubrun add` are redacted. Your commands and permission rules are not changed. Checked in live sessions with Claude Code 2.1.353 (Bash and Read).
 
