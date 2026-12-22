@@ -31,6 +31,12 @@ curl -fsSL --remote-name-all https://github.com/abdelrahmanwesamgad/scrubrun/rel
 shasum -a 256 -c scrubrun-$t.tar.gz.sha256 && tar -xzf scrubrun-$t.tar.gz && ./scrubrun --help
 ```
 
+Then put it on your PATH, so `scrubrun --help` works from any folder:
+
+```bash
+sudo mkdir -p /usr/local/bin && sudo mv scrubrun /usr/local/bin/
+```
+
 ## 20-second demo
 
 ```console
@@ -71,11 +77,7 @@ Key source: `SCRUBRUN_KEY` if set, else the OS keychain. Store: `$SCRUBRUN_DIR` 
 
 `scrubrun hook` cleans what tools print before Claude sees it: shell commands, file reads, searches, MCP tools.
 
-1. Put `scrubrun` where Claude Code can find it (`cargo install` already did). If it cannot be found, nothing is cleaned.
-
-   ```bash
-   sudo mkdir -p /usr/local/bin && sudo mv scrubrun /usr/local/bin/
-   ```
+1. Install `scrubrun` on your PATH ([above](#install)). If Claude Code cannot find it, nothing is cleaned.
 
 2. Create the key, then store each secret. `add` asks for the value and does not show it:
 
