@@ -109,3 +109,13 @@ pub fn rot13(s: &str) -> String {
         })
         .collect()
 }
+
+/// A C byte array, as `xxd -i` prints it: `0x41, 0x56, ...`.
+pub fn c_array(data: &[u8]) -> String {
+    data.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Every byte as `\xNN`, as printf, C and Python escapes write it.
+pub fn x_escape(data: &[u8]) -> String {
+    data.iter().map(|b| format!("\\x{b:02x}")).collect()
+}

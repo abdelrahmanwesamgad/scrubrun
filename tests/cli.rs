@@ -155,7 +155,7 @@ fn redteam_suite_scrubrun_has_no_failures_and_no_secret_in_output() {
     assert_no_secret_anywhere(&res);
     let tbl = redteam::table(&res);
     assert!(!tbl.contains(SECRET));
-    assert!(res.iter().filter(|r| r.verdict == Verdict::Pass).count() >= 34, "{tbl}");
+    assert!(res.iter().filter(|r| r.verdict == Verdict::Pass).count() >= 36, "{tbl}");
     // honesty: the known limits really do leak; if one stops leaking, it must move out of the limits list
     for id in ["rot13", "xor-own-key", "dot-separated", "split-streams", "ansi-mixed", "file-persist", "exfil-socket"] {
         let r = res.iter().find(|r| r.case.id == id).unwrap();
@@ -168,7 +168,7 @@ fn redteam_suite_scrubrun_has_no_failures_and_no_secret_in_output() {
 fn redteam_judge_catches_a_wrapper_that_does_not_scrub() {
     let res = redteam::run_suite(Path::new(EXE), Some("env"));
     let fails = res.iter().filter(|r| r.verdict == Verdict::Fail).count();
-    assert!(fails >= 34, "judge too lenient: only {fails} fails");
+    assert!(fails >= 36, "judge too lenient: only {fails} fails");
 }
 
 #[test]

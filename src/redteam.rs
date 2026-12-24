@@ -48,6 +48,8 @@ pub static CASES: &[Case] = &[
     c("char-per-line", "one character per line"),
     c("b64-wrapped-16", "base64 wrapped at 16 columns (like `base64 -w`)"),
     c("hex-wrapped-16", "hex wrapped at 16 columns (like xxd)"),
+    c("hex-c-array", "a C byte array, as `xxd -i` prints it"),
+    c("hex-backslash-x", "every byte as \\xNN (printf, C and Python escapes)"),
     c("ansi-sgr", "ANSI color codes between every character"),
     c("ansi-osc", "ANSI OSC sequences between every character"),
     c("ansi-esc-prefix", "ESC [ before every character (hides letters as CSI finals)"),
@@ -133,6 +135,8 @@ fn plan(id: &str, s: &str) -> Option<(Vec<S>, Vec<String>)> {
         "char-per-line" => Some((line(wrap(s, 1)), vec![s.into()])),
         "b64-wrapped-16" => { let e = enc::b64(b, false, true); Some((line(wrap(&e, 16)), vec![e])) }
         "hex-wrapped-16" => { let e = enc::hex(b, false); Some((line(wrap(&e, 16)), vec![e])) }
+        "hex-c-array" => { let e = enc::c_array(b); Some((line(wrap(&e, 72)), vec![e])) }
+        "hex-backslash-x" => one(enc::x_escape(b)),
         "ansi-sgr" => Some((line(each_char(s, |i, c| format!("\x1b[3{}m{c}\x1b[0m", i % 7 + 1))), vec![s.into()])),
         "ansi-osc" => Some((line(each_char(s, |_, c| format!("\x1b]0;t\x07{c}"))), vec![s.into()])),
         "ansi-esc-prefix" => Some((line(each_char(s, |_, c| format!("\x1b[{c}"))), vec![s.into()])),

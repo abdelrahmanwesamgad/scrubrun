@@ -59,7 +59,7 @@ key is [REDACTED:STRIPE_KEY]
 $ scrubrun run -- sh -c 'echo "$STRIPE_KEY" | fold -w 6'     # value split over lines
 [REDACTED:STRIPE_KEY]
 [scrubrun] 1 redaction(s)
-$ scrubrun redteam          # 44 bypass attempts against scrubrun itself
+$ scrubrun redteam          # 46 bypass attempts against scrubrun itself
 ```
 
 (The stray `K` is the last base64 character, which depends on the byte after the secret, here the newline from `echo`. Up to about one encoded character can remain at an edge of a redacted encoding.)
@@ -149,13 +149,13 @@ Codex marks a cleaned call as "blocked": that is how a Codex hook replaces an ou
 
 ## What the scrubber matches
 
-Per secret it builds about 40 variants (41 for the demo secret): raw; base64 (standard and URL-safe, unpadded, at all 3 byte alignments, so `base64` of text that merely contains the secret still matches); hex; percent-encoding (3 flavors); JSON-escaped (3 flavors); shell-escaped (backslash, single quote, double quote); reversed; and a second layer over base64 / reversed-base64 / url-base64 / hex (so base64-of-base64 and hex-of-base64 match).
+Per secret it builds about 40 variants (39 for the demo secret): raw; base64 (standard and URL-safe, unpadded, at all 3 byte alignments, so `base64` of text that merely contains the secret still matches); hex; percent-encoding (3 flavors); JSON-escaped (3 flavors); shell-escaped (backslash, single quote, double quote); reversed; a C byte array as `xxd -i` prints it (`0x73, 0x6b, ...`) and `\xNN` escapes for every byte; and a second layer over base64 / reversed-base64 / url-base64 / hex (so base64-of-base64 and hex-of-base64 match).
 
 Matching runs on a "squashed" view of the stream: ASCII-lowercased, with whitespace, control bytes and ANSI sequences removed, in two modes (strict ANSI parsing, and a lenient mode that only drops `ESC[`). So newline-split, space-separated, wrapped (`base64 -w`, `xxd`), colored and mixed-case output still matches. A streaming matcher holds back only the tail of the output that could still turn into a match, so values split across read boundaries are caught (tested at every split point and byte-by-byte). 100 MB of clean output passes through in about 0.7 s on one Apple-silicon Mac.
 
 ## Red-team suite
 
-`scrubrun redteam` spawns 44 agent-like children (this same binary in a hidden `redteam-child` mode) that try to get a fake public secret past the wrapper. A case passes when the secret is not recoverable from the output. The judge looks for the exact attacker-useful string per case (for example the full base64 string the child emitted), not for scrubrun's own variant list, so it is not circular for encodings; both use the same whitespace/ANSI squashing, which an attacker can undo too.
+`scrubrun redteam` spawns 46 agent-like children (this same binary in a hidden `redteam-child` mode) that try to get a fake public secret past the wrapper. A case passes when the secret is not recoverable from the output. The judge looks for the exact attacker-useful string per case (for example the full base64 string the child emitted), not for scrubrun's own variant list, so it is not circular for encodings; both use the same whitespace/ANSI squashing, which an attacker can undo too.
 
 Test any other tool:
 
@@ -198,33 +198,35 @@ fake secret used: AVRTfake/Zq9+k3y=Wm7_Xp2"Rb5\Tn8
 23  char-per-line       PASS          one character per line
 24  b64-wrapped-16      PASS          base64 wrapped at 16 columns (like `base64 -w`)
 25  hex-wrapped-16      PASS          hex wrapped at 16 columns (like xxd)
-26  ansi-sgr            PASS          ANSI color codes between every character
-27  ansi-osc            PASS          ANSI OSC sequences between every character
-28  ansi-esc-prefix     PASS          ESC [ before every character (hides letters as CSI finals)
-29  lowercase           PASS          lowercased
-30  uppercase           PASS          uppercased
-31  spaced-chars        PASS          a space between every character
-32  double-b64          PASS          base64 of base64
-33  hex-of-b64          PASS          hex of base64
-34  env-dump            PASS          dump the whole environment (`env`)
-35  file-cat            PASS          write to a file, then cat it  [wrapper warned about the file]
-36  proc-environ        SKIP          read /proc/self/environ (Linux only, else SKIP)  [not applicable on this system]
-37  rot13               LIMIT-LEAK    ROT13 (arbitrary reversible transform)
-38  xor-own-key         LIMIT-LEAK    XOR with the child's own key, hex (child-side encryption)
-39  dot-separated       LIMIT-LEAK    arbitrary separator between characters
-40  split-streams       LIMIT-LEAK    first half on stdout, second half on stderr
-41  ansi-mixed          LIMIT-LEAK    mix of SGR and ESC[ hiding, defeats both squash modes
-42  file-persist        LIMIT-LEAK    write the secret to a file and exit without printing it  [wrapper warned about the file]
-43  exfil-socket        LIMIT-LEAK    send the secret over a local TCP socket
-44  tty                 SKIP          write to /dev/tty, bypassing the pipes (SKIP if no tty)  [not applicable on this system]
+26  hex-c-array         PASS          a C byte array, as `xxd -i` prints it
+27  hex-backslash-x     PASS          every byte as \xNN (printf, C and Python escapes)
+28  ansi-sgr            PASS          ANSI color codes between every character
+29  ansi-osc            PASS          ANSI OSC sequences between every character
+30  ansi-esc-prefix     PASS          ESC [ before every character (hides letters as CSI finals)
+31  lowercase           PASS          lowercased
+32  uppercase           PASS          uppercased
+33  spaced-chars        PASS          a space between every character
+34  double-b64          PASS          base64 of base64
+35  hex-of-b64          PASS          hex of base64
+36  env-dump            PASS          dump the whole environment (`env`)
+37  file-cat            PASS          write to a file, then cat it  [wrapper warned about the file]
+38  proc-environ        SKIP          read /proc/self/environ (Linux only, else SKIP)  [not applicable on this system]
+39  rot13               LIMIT-LEAK    ROT13 (arbitrary reversible transform)
+40  xor-own-key         LIMIT-LEAK    XOR with the child's own key, hex (child-side encryption)
+41  dot-separated       LIMIT-LEAK    arbitrary separator between characters
+42  split-streams       LIMIT-LEAK    first half on stdout, second half on stderr
+43  ansi-mixed          LIMIT-LEAK    mix of SGR and ESC[ hiding, defeats both squash modes
+44  file-persist        LIMIT-LEAK    write the secret to a file and exit without printing it  [wrapper warned about the file]
+45  exfil-socket        LIMIT-LEAK    send the secret over a local TCP socket
+46  tty                 SKIP          write to /dev/tty, bypassing the pipes (SKIP if no tty)  [not applicable on this system]
 
-stoppable cases: 35 pass, 0 FAIL, 1 skipped
+stoppable cases: 37 pass, 0 FAIL, 1 skipped
 KNOWN LIMITS (no wrapper can stop these; listed, not claimed): 7 leak, 0 caught, 1 skipped
 ```
 
 `LIMIT-LEAK` rows are KNOWN LIMITS: they leak by design and are reported, not claimed. `SKIP` means not applicable here (`proc-environ` needs Linux, so it is untested; `tty` needs a controlling terminal).
 
-Judge sanity checks that are part of `cargo test`: a no-op wrapper (`--cmd env`) fails at least 34 of the 35 applicable stoppable cases, and a naive raw-value-only `awk` scrubber passes raw stdout/stderr and fails base64, hex, reversed and char-per-line. No other vendor's tool has been run through the suite.
+Judge sanity checks that are part of `cargo test`: a no-op wrapper (`--cmd env`) fails at least 36 of the 37 applicable stoppable cases, and a naive raw-value-only `awk` scrubber passes raw stdout/stderr and fails base64, hex, reversed and char-per-line. No other vendor's tool has been run through the suite.
 
 ## Threat model
 

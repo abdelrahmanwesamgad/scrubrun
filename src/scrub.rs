@@ -55,6 +55,9 @@ pub fn variants(s: &str) -> Vec<Vec<u8>> {
     let raw = s.as_bytes();
     let b64p = enc::b64(raw, false, true).into_bytes();
     let mut out = layer(raw);
+    // byte-level dumps an agent prints when it inspects a file: `xxd -i` and `\xNN` escapes
+    out.push(enc::c_array(raw).into_bytes());
+    out.push(enc::x_escape(raw).into_bytes());
     for base in [
         b64p.clone(),
         reverse(&b64p),
@@ -367,3 +370,4 @@ mod tests {
         assert!(has(&o, &enc::rot13(S)), "if this starts failing, move rot13 out of KNOWN LIMITS");
     }
 }
+
