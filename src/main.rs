@@ -153,7 +153,10 @@ fn pump(mut r: impl Read, mut w: impl Write, mut s: Scrubber) -> usize {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let o = s.feed(&buf[..n]);
-                let _ = w.write_all(&o).and_then(|_| w.flush());
+                // nobody reads any more (`| head`): close our end too, so the command stops instead of running for ever
+                if w.write_all(&o).and_then(|_| w.flush()).is_err_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) {
+                    break;
+                }
             }
         }
     }

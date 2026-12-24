@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 fn tool(d: &Path, args: &[&str]) -> Command {
@@ -19,6 +20,19 @@ fn av(d: &Path, args: &[&str], stdin: &str) -> Output {
 fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
+fn ends_within(mut ch: std::process::Child, secs: u64) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(secs) {
+        if ch.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = ch.kill();
+    let _ = ch.wait();
+    false
+}
+
 #[test]
 fn values_the_scrubber_cannot_match_are_refused() {
     let d = tempdir().unwrap();
@@ -29,4 +43,13 @@ fn values_the_scrubber_cannot_match_are_refused() {
     }
     assert!(text(&av(d.path(), &["add", "K"], "")).contains("no value received"));
     assert!(av(d.path(), &["add", "K"], "my fake pass\n").status.success());
+}
+
+#[test]
+fn a_closed_pipe_stops_the_command() {
+    let d = tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let ch = tool(d.path(), &["run", "--", "yes"]).stdout(writer).stderr(Stdio::null()).spawn().unwrap();
+    assert!(ends_within(ch, 10), "`run -- yes | head` never ended");
 }
