@@ -204,14 +204,25 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
     let secrets: Vec<(String, String)> = all.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let start = SystemTime::now();
-    let mut child = Command::new(&cmdline[0])
+    let child = Command::new(&cmdline[0])
         .args(&cmdline[1..])
         .env_remove("SCRUBRUN_KEY")
         .envs(inject.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{shown}: {e}"))?;
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        // the exit codes a shell uses
+        Err(e) => {
+            let (why, code) = match e.kind() {
+                std::io::ErrorKind::NotFound => ("command not found".to_string(), 127),
+                _ => (format!("cannot run it: {e}"), 126),
+            };
+            eprintln!("scrubrun: {shown}: {why}");
+            return Ok(code);
+        }
+    };
     #[cfg(unix)]
     sig::set_child(child.id());
     let (so, se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());

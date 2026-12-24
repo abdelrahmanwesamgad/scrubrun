@@ -65,3 +65,12 @@ fn ctrl_c_works_while_a_background_process_holds_the_output() {
     kill(&[std::fs::read_to_string(d.path().join("pid")).unwrap().trim()]);
     assert!(ended, "Ctrl-C was ignored");
 }
+
+#[test]
+fn a_command_that_cannot_start_has_the_shell_exit_code() {
+    let d = tempdir().unwrap();
+    let o = av(d.path(), &["run", "--", "no-such-command-here"], "");
+    assert_eq!(o.status.code(), Some(127));
+    assert!(text(&o).contains("command not found"), "{}", text(&o));
+    assert_eq!(av(d.path(), &["run", "--", "/etc/passwd"], "").status.code(), Some(126));
+}
