@@ -83,3 +83,14 @@ fn a_missing_keychain_tool_says_what_to_do() {
         assert!(!o.status.success() && text(&o).contains("Set SCRUBRUN_KEY"), "{cmd}: {}", text(&o));
     }
 }
+
+#[test]
+fn a_damaged_vault_or_wrong_key_names_the_file_and_the_fix() {
+    let d = tempdir().unwrap();
+    assert!(av(d.path(), &["add", "K"], "fake-value-0123456789\n").status.success());
+    let o = tool(d.path(), &["list"]).env("SCRUBRUN_KEY", "other").output().unwrap();
+    assert!(text(&o).contains("vault.bin") && text(&o).contains("Check SCRUBRUN_KEY"), "{}", text(&o));
+    std::fs::write(d.path().join("vault.bin"), "garbage").unwrap();
+    let o = av(d.path(), &["add", "K"], "fake-value-0123456789\n");
+    assert!(!o.status.success() && text(&o).contains("vault.bin") && text(&o).contains("Move it away"), "{}", text(&o));
+}

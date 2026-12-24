@@ -111,13 +111,13 @@ impl Vault {
             Err(e) => return Err(e.to_string()),
         };
         if data.len() < MAGIC.len() + 12 || &data[..MAGIC.len()] != MAGIC {
-            return Err("not a scrubrun file".into());
+            return Err(format!("{} is not a scrubrun vault (damaged?). Move it away, then `add` your secrets again", self.path.display()));
         }
         let c = ChaCha20Poly1305::new(Key::from_slice(&self.key));
         let n = &data[MAGIC.len()..MAGIC.len() + 12];
         let pt = c
             .decrypt(Nonce::from_slice(n), Payload { msg: &data[MAGIC.len() + 12..], aad: MAGIC })
-            .map_err(|_| "cannot decrypt vault (wrong key or corrupt file)".to_string())?;
+            .map_err(|_| format!("cannot decrypt vault {} (wrong key or corrupt file). Check SCRUBRUN_KEY; if the key is lost, move the file away and `add` your secrets again", self.path.display()))?;
         let mut m = BTreeMap::new();
         for line in String::from_utf8_lossy(&pt).lines() {
             if let Some((k, v)) = line.split_once('\t') {
