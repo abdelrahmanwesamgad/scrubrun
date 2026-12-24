@@ -74,3 +74,12 @@ fn a_command_that_cannot_start_has_the_shell_exit_code() {
     assert!(text(&o).contains("command not found"), "{}", text(&o));
     assert_eq!(av(d.path(), &["run", "--", "/etc/passwd"], "").status.code(), Some(126));
 }
+
+#[test]
+fn a_missing_keychain_tool_says_what_to_do() {
+    let d = tempdir().unwrap();
+    for cmd in ["list", "init"] {
+        let o = tool(d.path(), &[cmd]).env_remove("SCRUBRUN_KEY").env("PATH", d.path()).output().unwrap();
+        assert!(!o.status.success() && text(&o).contains("Set SCRUBRUN_KEY"), "{cmd}: {}", text(&o));
+    }
+}

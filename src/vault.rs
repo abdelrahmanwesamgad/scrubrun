@@ -43,7 +43,7 @@ pub fn keychain_get() -> Result<Option<String>, String> {
     } else {
         ("secret-tool", &["lookup", "service", "scrubrun"])
     };
-    let out = Command::new(tool).args(args).output().map_err(|e| format!("cannot run {tool}: {e}"))?;
+    let out = Command::new(tool).args(args).output().map_err(|e| format!("cannot use the OS keychain ({tool}: {e}). Set SCRUBRUN_KEY to a long random value instead, and keep it: it unlocks your secrets"))?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() && !s.is_empty() {
         return Ok(Some(s));
