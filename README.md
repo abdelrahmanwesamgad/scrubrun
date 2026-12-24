@@ -268,4 +268,6 @@ cargo test                # about 30 s
 
 The name is not related to, and this is not a fork of, [Infisical/agent-vault](https://github.com/Infisical/agent-vault) (an HTTP credential proxy and vault for AI agents) or [botiverse/agent-vault](https://github.com/botiverse/agent-vault). Different tool, different approach: scrubrun wraps a command and scrubs its output, and ships the red-team suite. It has not been compared against those or any other tool.
 
-MIT licensed.
+## License
+
+scrubrun is free to use, change and share, but not to sell. The code is public. The exact terms are the MIT License plus the Commons Clause, in [LICENSE](LICENSE). Versions up to commit a7bb4e4 (release v0.1.11) were under the plain MIT License and stay that way.
