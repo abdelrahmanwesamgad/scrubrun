@@ -94,3 +94,25 @@ fn a_damaged_vault_or_wrong_key_names_the_file_and_the_fix() {
     let o = av(d.path(), &["add", "K"], "fake-value-0123456789\n");
     assert!(!o.status.success() && text(&o).contains("vault.bin") && text(&o).contains("Move it away"), "{}", text(&o));
 }
+
+#[test]
+fn mistakes_get_an_answer_that_says_what_to_do() {
+    let d = tempdir().unwrap();
+    for (args, code, want) in [
+        (&["run", "sh", "-c", "true"][..], 2, "put `--` before the command"),
+        (&["run", "--help"], 0, "scrubrun run"),
+        (&["add", "--help"], 0, "scrubrun add"),
+        (&["help"], 0, "scrubrun add"),
+        (&["lsit"], 2, "unknown command"),
+        (&["add", "my key"], 2, "letters, digits and _"),
+        (&["list"], 0, "no secrets stored"),
+        (&["rm", "NOPE"], 2, "`scrubrun list`"),
+    ] {
+        let o = av(d.path(), args, "");
+        assert_eq!(o.status.code(), Some(code), "{args:?}");
+        assert!(text(&o).contains(want), "{args:?}: {}", text(&o));
+    }
+    assert!(av(d.path(), &["add", "K"], "fake-value-0123456789\n").status.success());
+    assert!(text(&av(d.path(), &["add", "K"], "fake-value-9876543210\n")).contains("replaced"));
+    assert!(text(&av(d.path(), &["add", "B"], "\u{1}\n")).contains("too short"));
+}

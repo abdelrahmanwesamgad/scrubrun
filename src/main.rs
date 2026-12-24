@@ -52,7 +52,10 @@ fn read_value(from_env: Option<String>) -> Result<String, String> {
         let _ = Command::new("stty").arg("echo").status();
         eprintln!("");
     }
-    r.map_err(|e| e.to_string())?;
+    r.map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidData => "the value is not text (UTF-8). For a binary key, store its base64 form".to_string(),
+        _ => e.to_string(),
+    })?;
     let s = s.trim_end_matches(['\n', '\r']).to_string();
     Ok(s)
 }
@@ -177,7 +180,9 @@ fn run(args: &[String]) -> Result<i32, String> {
         match args[i].as_str() {
             "--only" => { i += 1; only = Some(args.get(i).ok_or("--only needs a value")?.split(',').map(String::from).collect::<Vec<_>>()); }
             "--subst" => { i += 1; files.push(PathBuf::from(args.get(i).ok_or("--subst needs a file")?)); }
-            a => return Err(format!("unknown option {a}")),
+            "-h" | "--help" => { println!("{USAGE}"); return Ok(0); }
+            a if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            _ => return Err("put `--` before the command: scrubrun run [options] -- CMD [ARGS]".into()),
         }
         i += 1;
     }
@@ -299,13 +304,18 @@ fn main() {
         "redteam" => 3,
         _ => usize::MAX,
     };
+    if a.get(1).is_some_and(|x| x == "-h" || x == "--help") && a[0] != "redteam-child" {
+        println!("{USAGE}");
+        return;
+    }
     if a.len() > max {
         // the argument itself is not printed: it may be a secret typed in the wrong place
-        eprintln!("scrubrun: unexpected argument number {max} after `{}`; `add` reads the value from stdin or --from-env", a[0]);
+        let hint = if a[0] == "add" { "; `add` reads the value from stdin or --from-env" } else { "" };
+        eprintln!("scrubrun: unexpected argument number {max} after `{}`{hint}", a[0]);
         std::process::exit(2);
     }
     let r: Result<i32, String> = match a.first().map(String::as_str) {
-        Some("-h" | "--help") => {
+        Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(0)
         }
@@ -333,7 +343,7 @@ fn main() {
         })(),
         Some("add") => (|| {
             let name = a.get(1).ok_or("usage: scrubrun add NAME [--from-env VAR]")?;
-            if !vault::valid_name(name) { return Err("name must match [A-Za-z_][A-Za-z0-9_]*".into()); }
+            if !vault::valid_name(name) { return Err("the name can only have letters, digits and _, and cannot start with a digit (like STRIPE_KEY)".into()); }
             let from = match a.get(2) {
                 Some(_) => Some(a.get(3).cloned().ok_or("--from-env needs a variable name")?),
                 None => None,
@@ -346,24 +356,32 @@ fn main() {
             let _lock = v.lock()?;
             let mut m = v.load()?;
             let lines = val.lines().count();
-            m.insert(name.clone(), val);
+            let replaced = m.insert(name.clone(), val).is_some();
             v.save(&m)?;
-            println!("stored {name}{}", if lines > 1 { format!(" ({lines} lines)") } else { String::new() });
+            let lines = if lines > 1 { format!(" ({lines} lines)") } else { String::new() };
+            println!("stored {name}{lines}{}", if replaced { " (replaced the old value)" } else { "" });
             Ok(0)
         })(),
-        Some("list") => open().and_then(|v| v.load()).map(|m| { m.keys().for_each(|k| println!("{k}")); 0 }),
+        Some("list") => open().and_then(|v| v.load()).map(|m| {
+            m.keys().for_each(|k| println!("{k}"));
+            if m.is_empty() { eprintln!("[scrubrun] no secrets stored. Add one with `scrubrun add NAME`"); }
+            0
+        }),
         Some("rm") => (|| {
             let name = a.get(1).ok_or("usage: scrubrun rm NAME")?;
             let v = open()?;
             let _lock = v.lock()?;
             let mut m = v.load()?;
-            if m.remove(name).is_none() { return Err(format!("no secret named {name}")); }
+            if m.remove(name).is_none() { return Err(format!("no secret named {name}. `scrubrun list` shows the names")); }
             v.save(&m)?;
             println!("removed {name}");
             Ok(0)
         })(),
         Some("run") => run(&a[1..]),
         Some("hook") => (|| {
+            if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return Err("`hook` is run by Claude Code or Codex, not by hand. Setup is in the README".into());
+            }
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
             let secrets = open().and_then(|v| v.load()).map(|m| m.into_iter().collect());
@@ -419,7 +437,9 @@ fn main() {
             Ok(if res.iter().any(|r| matches!(r.verdict, redteam::Verdict::Fail | redteam::Verdict::Error)) { 1 } else { 0 })
         })(),
         Some("redteam-child") => Ok(redteam::child(a.get(1).map(String::as_str).unwrap_or(""))),
-        _ => { println!("{USAGE}"); Ok(if a.is_empty() { 0 } else { 2 }) }
+        None => { println!("{USAGE}"); Ok(0) }
+        // not echoed: it may be a secret pasted in the wrong place
+        Some(_) => Err(format!("unknown command. The commands are:\n\n{USAGE}")),
     };
     match r {
         Ok(c) => std::process::exit(c),
