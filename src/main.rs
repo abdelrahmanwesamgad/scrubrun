@@ -14,7 +14,7 @@ const USAGE: &str = "scrubrun: run commands with secrets injected and every outp
 
   scrubrun init                       create the key in the OS keychain (or just an empty vault if SCRUBRUN_KEY is set)
   scrubrun add NAME [--from-env VAR]  store a secret (value read from stdin; never echoed)
-  scrubrun list                       names only
+  scrubrun list                       names only; marks values too short to redact (exit 1)
   scrubrun rm NAME
   scrubrun run [--only A,B] [--subst FILE]... -- CMD [ARGS]
                                          env injection, {{vault:NAME}} in args and --subst files, scrubbed stdout/stderr
@@ -26,6 +26,11 @@ Key: SCRUBRUN_KEY env var, else the OS keychain. Store: $SCRUBRUN_DIR or ~/.scru
 
 fn open() -> Result<vault::Vault, String> {
     Ok(vault::Vault::open(&vault::default_dir(), &vault::resolve_key()?))
+}
+
+/// Counts what the scrubber can match: it ignores spaces, so "ab      " would be stored but never redacted.
+fn too_short(val: &str) -> bool {
+    scrub::squash(val.as_bytes(), true, scrub::Mode::Ansi).f.len() < 8
 }
 
 fn read_value(from_env: Option<String>) -> Result<String, String> {
@@ -350,8 +355,7 @@ fn main() {
             };
             let val = read_value(from)?;
             if val.is_empty() { return Err(format!("no value received. Type it at the prompt, or read it from a file: scrubrun add {name} < FILE")); }
-            // count what the scrubber can match: it ignores spaces, so "ab      " would be stored but never redacted
-            if scrub::squash(val.as_bytes(), true, scrub::Mode::Ansi).f.len() < 8 { return Err("secret too short (min 8 chars, not counting spaces; shorter values cannot be scrubbed without false positives)".into()); }
+            if too_short(&val) { return Err("secret too short (min 8 chars, not counting spaces; shorter values cannot be scrubbed without false positives)".into()); }
             let v = open()?;
             let _lock = v.lock()?;
             let mut m = v.load()?;
@@ -363,9 +367,12 @@ fn main() {
             Ok(0)
         })(),
         Some("list") => open().and_then(|v| v.load()).map(|m| {
-            m.keys().for_each(|k| println!("{k}"));
+            // versions up to 0.1.12 stored values that `add` now refuses
+            for (k, v) in &m {
+                println!("{k}{}", if too_short(v) { "  (may not be redacted: fewer than 8 non-space characters; add a longer value, or `rm` it)" } else { "" });
+            }
             if m.is_empty() { eprintln!("[scrubrun] no secrets stored. Add one with `scrubrun add NAME`"); }
-            0
+            i32::from(m.values().any(|v| too_short(v)))
         }),
         Some("rm") => (|| {
             let name = a.get(1).ok_or("usage: scrubrun rm NAME")?;

@@ -116,3 +116,26 @@ fn mistakes_get_an_answer_that_says_what_to_do() {
     assert!(text(&av(d.path(), &["add", "K"], "fake-value-9876543210\n")).contains("replaced"));
     assert!(text(&av(d.path(), &["add", "B"], "\u{1}\n")).contains("too short"));
 }
+
+#[test]
+fn list_marks_stored_values_that_are_too_short_without_showing_them() {
+    let d = tempdir().unwrap();
+    // saved through the vault API, as versions up to 0.1.12 allowed
+    let m = [("BLANK", "qz      "), ("GOOD", "fake-value-0123456789"), ("SPACED", "w j x k     ")];
+    let m = m.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    scrubrun::vault::Vault::open(d.path(), "test-key-not-real").save(&m).unwrap();
+    let o = av(d.path(), &["list"], "");
+    assert_eq!(o.status.code(), Some(1));
+    let out = text(&o);
+    let marked: Vec<&str> = out.lines().filter(|l| l.contains("may not be redacted")).map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(marked, ["BLANK", "SPACED"], "{out}");
+    assert!(out.lines().any(|l| l == "GOOD"), "{out}");
+    for part in ["qz", "w j", "wjxk", "fake-value"] {
+        assert!(!out.contains(part), "{out}");
+    }
+    // the release notes say: under 4 non-space characters is printed as is, 4 to 7 is redacted
+    let o = av(d.path(), &["run", "--only", "BLANK", "--", "sh", "-c", "echo \"[$BLANK]\""], "");
+    assert!(text(&o).contains("[qz      ]"), "{}", text(&o));
+    let o = av(d.path(), &["run", "--only", "SPACED", "--", "sh", "-c", "echo \"[$SPACED]\""], "");
+    assert!(!text(&o).contains("w j x k"), "{}", text(&o));
+}
