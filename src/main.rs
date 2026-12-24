@@ -79,7 +79,7 @@ mod sig {
     static CHILD: AtomicI32 = AtomicI32::new(0);
     static EARLY: AtomicI32 = AtomicI32::new(0);
     extern "C" {
-        fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        fn signal(sig: i32, handler: usize) -> usize;
         fn kill(pid: i32, sig: i32) -> i32;
     }
     extern "C" fn forward(sig: i32) {
@@ -92,7 +92,13 @@ mod sig {
     }
     pub fn install() {
         for s in [1, 2, 15] {
-            unsafe { signal(s, forward) };
+            unsafe { signal(s, forward as extern "C" fn(i32) as *const () as usize) };
+        }
+    }
+    /// The child is gone: a signal has nobody to go to, so it stops scrubrun itself (0 is SIG_DFL).
+    pub fn reset() {
+        for s in [1, 2, 15] {
+            unsafe { signal(s, 0) };
         }
     }
     pub fn set_child(pid: u32) {
@@ -213,8 +219,11 @@ fn run(args: &[String]) -> Result<i32, String> {
     let t1 = std::thread::spawn(move || pump(so, std::io::stdout(), s1));
     let t2 = std::thread::spawn(move || pump(se, std::io::stderr(), s2));
     let st = child.wait().map_err(|e| e.to_string())?;
-    let hits = t1.join().unwrap_or(0) + t2.join().unwrap_or(0);
     drop(restore);
+    // a background process can hold the output open long after the command: Ctrl-C must still work then
+    #[cfg(unix)]
+    sig::reset();
+    let hits = t1.join().unwrap_or(0) + t2.join().unwrap_or(0);
     if hits > 0 {
         eprintln!("[scrubrun] {hits} redaction(s)");
     }

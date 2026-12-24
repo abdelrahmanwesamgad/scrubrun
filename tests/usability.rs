@@ -53,3 +53,15 @@ fn a_closed_pipe_stops_the_command() {
     let ch = tool(d.path(), &["run", "--", "yes"]).stdout(writer).stderr(Stdio::null()).spawn().unwrap();
     assert!(ends_within(ch, 10), "`run -- yes | head` never ended");
 }
+
+#[test]
+fn ctrl_c_works_while_a_background_process_holds_the_output() {
+    let d = tempdir().unwrap();
+    let ch = tool(d.path(), &["run", "--", "sh", "-c", "sleep 30 & echo $! > pid"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(2)); // the shell is done, its `sleep` is not
+    let kill = |a: &[&str]| Command::new("kill").args(a).status().unwrap().success();
+    assert!(kill(&["-INT", &ch.id().to_string()]));
+    let ended = ends_within(ch, 10);
+    kill(&[std::fs::read_to_string(d.path().join("pid")).unwrap().trim()]);
+    assert!(ended, "Ctrl-C was ignored");
+}
