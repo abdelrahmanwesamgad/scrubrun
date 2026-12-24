@@ -1,0 +1,32 @@
+//! What a confused user types. All secrets are fake.
+#![cfg(unix)]
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use tempfile::tempdir;
+
+fn tool(d: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_scrubrun"));
+    c.args(args).env_clear().env("PATH", "/usr/bin:/bin").env("SCRUBRUN_DIR", d).env("SCRUBRUN_KEY", "test-key-not-real").current_dir(d);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c
+}
+fn av(d: &Path, args: &[&str], stdin: &str) -> Output {
+    let mut ch = tool(d, args).stdin(Stdio::piped()).spawn().unwrap();
+    let _ = ch.stdin.take().unwrap().write_all(stdin.as_bytes());
+    ch.wait_with_output().unwrap()
+}
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+#[test]
+fn values_the_scrubber_cannot_match_are_refused() {
+    let d = tempdir().unwrap();
+    for v in ["ab      \n", "        \n", "a b c d\n"] {
+        let o = av(d.path(), &["add", "K"], v);
+        assert_eq!(o.status.code(), Some(2), "{v:?}");
+        assert!(text(&o).contains("too short"), "{v:?}");
+    }
+    assert!(text(&av(d.path(), &["add", "K"], "")).contains("no value received"));
+    assert!(av(d.path(), &["add", "K"], "my fake pass\n").status.success());
+}

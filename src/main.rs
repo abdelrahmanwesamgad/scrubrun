@@ -1,4 +1,4 @@
-use scrubrun::{redteam, scan, scrub::Scrubber, vault};
+use scrubrun::{redteam, scan, scrub, scrub::Scrubber, vault};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -316,7 +316,9 @@ fn main() {
                 None => None,
             };
             let val = read_value(from)?;
-            if val.len() < 8 { return Err("secret too short (min 8 chars; shorter values cannot be scrubbed without false positives)".into()); }
+            if val.is_empty() { return Err(format!("no value received. Type it at the prompt, or read it from a file: scrubrun add {name} < FILE")); }
+            // count what the scrubber can match: it ignores spaces, so "ab      " would be stored but never redacted
+            if scrub::squash(val.as_bytes(), true, scrub::Mode::Ansi).f.len() < 8 { return Err("secret too short (min 8 chars, not counting spaces; shorter values cannot be scrubbed without false positives)".into()); }
             let v = open()?;
             let _lock = v.lock()?;
             let mut m = v.load()?;
