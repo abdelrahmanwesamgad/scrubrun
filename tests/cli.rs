@@ -97,6 +97,22 @@ fn placeholders_in_args_and_subst_files() {
 }
 
 #[test]
+fn only_also_limits_placeholders() {
+    let d = setup();
+    assert!(av(d.path(), &["add", "PAY_KEY"], Some("sk-fake-DEMO-pay-0123456789\n")).status.success());
+    let o = av(d.path(), &["run", "--only", "API_KEY", "--", "echo", "{{vault:PAY_KEY}}"], None);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(s(&o.stderr).contains("PAY_KEY is not in --only") && s(&o.stdout).is_empty(), "{}", s(&o.stderr));
+    let f = d.path().join("conf.txt");
+    fs::write(&f, "pay={{vault:PAY_KEY}}\n").unwrap();
+    let o = av(d.path(), &["run", "--only", "API_KEY", "--subst", "conf.txt", "--", "cat", "conf.txt"], None);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(fs::read_to_string(&f).unwrap(), "pay={{vault:PAY_KEY}}\n");
+    let o = av(d.path(), &["run", "--only", "API_KEY", "--", "echo", "{{vault:API_KEY}}"], None);
+    assert!(s(&o.stdout).contains("[REDACTED:API_KEY]"), "{}", s(&o.stdout));
+}
+
+#[test]
 fn run_warns_about_secret_written_to_a_file() {
     let d = setup();
     let o = av(d.path(), &["run", "--", "sh", "-c", "echo $API_KEY > leaked.txt"], None);

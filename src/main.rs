@@ -201,14 +201,22 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
     let inject: BTreeMap<_, _> = all.iter().filter(|(k, _)| only.as_ref().is_none_or(|o| o.contains(k))).collect();
     let shown = &cmdline[0]; // before the values go in: error messages print it
-    let cmdline: Vec<String> = cmdline.iter().map(|a| subst(a, &all)).collect::<Result<_, _>>()?;
+    // --only limits {{vault:NAME}} too, not just the env; every stored secret is still scrubbed
+    let allowed: BTreeMap<String, String> = inject.iter().map(|(k, v)| ((*k).clone(), (*v).clone())).collect();
+    let fill = |s: &str| {
+        subst(s, &allowed).map_err(|e| match e.strip_prefix("no secret named ") {
+            Some(n) if all.contains_key(n) => format!("{n} is not in --only"),
+            _ => e,
+        })
+    };
+    let cmdline: Vec<String> = cmdline.iter().map(|a| fill(a)).collect::<Result<_, _>>()?;
     #[cfg(unix)]
     sig::install(); // before any file is substituted; exec resets handlers in the child
     let mut restore = Restore { files: vec![], secrets: all.clone() };
     for f in &files {
         let orig = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let orig = String::from_utf8(orig).map_err(|_| format!("{}: not a text file", f.display()))?;
-        let new = subst(&orig, &all)?;
+        let new = fill(&orig)?;
         restore.files.push((f.clone(), orig, new.clone()));
         std::fs::write(f, new).map_err(|e| e.to_string())?;
     }
