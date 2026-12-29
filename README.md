@@ -37,6 +37,8 @@ curl -fsSL --remote-name-all https://github.com/abdelrahmanwesamgad/scrubrun/rel
 shasum -a 256 -c scrubrun-$t.tar.gz.sha256 && tar -xzf scrubrun-$t.tar.gz && ./scrubrun --help
 ```
 
+With the GitHub CLI you can also check that the file was built from this repository: `gh attestation verify scrubrun-$t.tar.gz -R abdelrahmanwesamgad/scrubrun`
+
 Then put it on your PATH, so `scrubrun --help` works from any folder:
 
 ```bash
