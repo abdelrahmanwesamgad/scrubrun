@@ -273,3 +273,7 @@ The name is not related to, and this is not a fork of, [Infisical/agent-vault](h
 ## License
 
 scrubrun is free to use, change and share, but not to sell. The code is public. The exact terms are the MIT License plus the Commons Clause, in [LICENSE](LICENSE). Versions up to commit a7bb4e4 (release v0.1.11) were under the plain MIT License and stay that way.
+
+## Author
+
+Abdelrahman Wesam Gad, [abdelrahmangad.com](https://abdelrahmangad.com). AI agents, mainly Claude Code, write most of the code.
