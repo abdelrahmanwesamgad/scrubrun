@@ -276,4 +276,4 @@ scrubrun is free to use, change and share, but not to sell. The code is public. 
 
 ## Author
 
-Abdelrahman Wesam Gad, also known as Abdelrahman Gad, builds robots and software and does security research. He is the founder of Leonis. More: [abdelrahmangad.com/about](https://abdelrahmangad.com/about). AI agents, mainly Claude Code, write most of the code.
+Abdelrahman Wesam Gad, also known as Abdelrahman Gad or Abdelrahman Wesam, builds robots and software and does security research. He is the founder of Leonis. More: [abdelrahmangad.com/about](https://abdelrahmangad.com/about). AI agents, mainly Claude Code, write most of the code.
