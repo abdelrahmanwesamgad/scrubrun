@@ -57,6 +57,10 @@ fn subst_files_never_keep_the_value_and_keep_edits() {
     sr(v.path(), d.path(), &["run", "--subst", "c.conf", "--", "sh", "-c", "echo added=1 >> c.conf"], "");
     assert_eq!(read(), format!("{t}added=1\n"), "edit by the command");
 
+    let o = sr(v.path(), d.path(), &["run", "--subst", "c.conf", "--", "rm", "c.conf"], "");
+    assert!(!f.exists(), "a file the command deleted came back");
+    assert!(!all(&o).contains("WARNING"), "{}", all(&o));
+
     std::fs::write(&f, b"\xff{{vault:TOK}}").unwrap();
     assert!(!sr(v.path(), d.path(), &["run", "--subst", "c.conf", "--", "true"], "").status.success());
     assert_eq!(std::fs::read(&f).unwrap(), b"\xff{{vault:TOK}}");

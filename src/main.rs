@@ -130,6 +130,8 @@ impl Drop for Restore {
             let r = match std::fs::read(p) {
                 // the command, or another run on the same file, changed it: keep that, and take the values out again
                 Ok(now) if now != filled.as_bytes() => std::fs::write(p, unsubst(now, &self.secrets)),
+                // the command deleted it: no value is left there, and bringing it back would undo the command
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 _ => std::fs::write(p, orig),
             };
             if let Err(e) = r {
